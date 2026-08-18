@@ -212,9 +212,13 @@ const CONTENT_PLATFORMS = ['LinkedIn','Instagram','Video','Other'];
 const DEFAULT_CONTENT_STATUSES = ['Idea','Scripting','Filming','Editing','Scheduled','Posted'];
 const DEFAULT_PROPOSAL_STATUSES = ['Awaiting response','Follow-up sent','Won','Lost'];
 const DEFAULT_DELIVERY_STAGES = ['Brief Received','In Production','Client Review','Revisions','Delivered'];
+const PROSPECT_STATUSES = ['Not Contacted','Contacted — No Response','Promoted','Not Applicable'];
+const PROSPECT_TIERS = ['Tier 1','Tier 2','Tier 3','Tier 4'];
+const PROSPECT_TIER_COLORS = {'Tier 1':'#295e4d','Tier 2':'#5c8a73','Tier 3':'#b89b6a','Tier 4':'#9a9184'};
+function tierColor(tier){ return PROSPECT_TIER_COLORS[tier] || 'var(--muted)'; }
 
 let state = {
-  leads: [], password: null, tasks: [], content: [], proposals: [], delivery: [], accounts: [],
+  leads: [], password: null, tasks: [], content: [], proposals: [], delivery: [], accounts: [], prospects: [],
   stages: DEFAULT_STAGES.slice(), taskStatuses: DEFAULT_TASK_STATUSES.slice(),
   contentStatuses: DEFAULT_CONTENT_STATUSES.slice(), proposalStatuses: DEFAULT_PROPOSAL_STATUSES.slice(),
   deliveryStages: DEFAULT_DELIVERY_STAGES.slice()
@@ -228,6 +232,11 @@ let calDate = new Date();
 let calFilters = { pipeline:true, content:true, tasks:true, delivery:true, owner:'' };
 let sortKey = 'nextActionDue';
 let sortDir = 1;
+// Prospects default view: Tier 1, Not Contacted, sorted by Units descending —
+// this is the daily working list.
+let prospectFilters = { tier:'Tier 1', county:'', status:'Not Contacted' };
+let prospectSortKey = 'units';
+let prospectSortDir = -1;
 
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,7); }
 function esc(s){ return (s==null?'':String(s)).replace(/[&<>"']/g, m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m])); }
@@ -296,6 +305,7 @@ async function loadState(){
   state.proposals = await kvGet('crm:proposals', []);
   state.delivery = await kvGet('crm:delivery', []);
   state.accounts = await kvGet('crm:accounts', []);
+  state.prospects = await kvGet('crm:prospects', []);
   state.stages = await kvGet('crm:stages', DEFAULT_STAGES.slice());
   state.taskStatuses = await kvGet('crm:taskStatuses', DEFAULT_TASK_STATUSES.slice());
   state.contentStatuses = await kvGet('crm:contentStatuses', DEFAULT_CONTENT_STATUSES.slice());
@@ -333,6 +343,7 @@ async function saveContent(){ await kvSet('crm:content', state.content); }
 async function saveProposals(){ await kvSet('crm:proposals', state.proposals); }
 async function saveDelivery(){ await kvSet('crm:delivery', state.delivery); }
 async function saveAccounts(){ await kvSet('crm:accounts', state.accounts); }
+async function saveProspects(){ await kvSet('crm:prospects', state.prospects); }
 async function saveStages(){ await kvSet('crm:stages', state.stages); }
 async function saveTaskStatuses(){ await kvSet('crm:taskStatuses', state.taskStatuses); }
 async function saveContentStatuses(){ await kvSet('crm:contentStatuses', state.contentStatuses); }
@@ -399,6 +410,7 @@ function renderShell(){
       <div class="brand"><img class="brand-logo" src="${LOGO_SRC}" alt="Saulaigh"><small>internal crm</small></div>
       ${navItem('dashboard','Dashboard')}
       ${navItem('pipeline','Pipeline')}
+      ${navItem('prospects','Prospects')}
       ${navItem('accounts','Accounts')}
       ${navItem('calendar','Calendar')}
       ${navItem('tasks','Tasks')}
@@ -422,6 +434,7 @@ function renderShell(){
   const main = document.getElementById('main');
   if(currentTab==='dashboard') renderDashboard(main);
   else if(currentTab==='pipeline') renderPipeline(main);
+  else if(currentTab==='prospects') renderProspects(main);
   else if(currentTab==='accounts') renderAccounts(main);
   else if(currentTab==='calendar') renderCalendar(main);
   else if(currentTab==='tasks') renderTasks(main);
@@ -542,7 +555,6 @@ function renderPipeline(main){
       <div><h1 class="page-title">Pipeline</h1><div class="page-sub">${state.leads.length} leads total</div></div>
       <div style="display:flex;gap:8px;">
         <button class="btn" id="manageStagesBtn">⚙ Manage stages</button>
-        <button class="btn" id="importCsvBtn">⬆ Import CSV</button>
         <button class="btn btn-accent" id="newLeadBtn">+ New lead</button>
       </div>
     </div>
@@ -558,7 +570,6 @@ function renderPipeline(main){
     <div id="pipelineBody"></div>
   `;
   document.getElementById('newLeadBtn').onclick = ()=> openLeadModal();
-  document.getElementById('importCsvBtn').onclick = ()=> openImportModal();
   document.getElementById('manageStagesBtn').onclick = ()=> openStatusManager({
     title:'pipeline', statusKey:'stages', itemsKey:'leads', fieldName:'stage',
     saveStatuses:saveStages, saveItems:saveLeads, onDone:()=>renderPipeline(main)
@@ -933,7 +944,7 @@ function renderActivity(main){
   document.getElementById('actOwner').onchange = e=>{ activityOwner = e.target.value; renderActivity(main); };
 }
 
-/* ---------------- BUILDINGINFO CSV IMPORT ---------------- */
+/* ---------------- BUILDINGINFO SHARED HELPERS ---------------- */
 // BuildingInfo exports dates as DD/MM/YYYY. JS's native Date parser assumes
 // MM/DD/YYYY for slash-separated dates, which silently produces wrong (or
 // invalid) results — e.g. "14/07/2026" becomes Invalid Date, "09/07/2026"
@@ -961,7 +972,24 @@ function getCol(row, names){
   return '';
 }
 
-function parseBuildingInfoRows(rows){
+/* ---------------- BUILDINGINFO PROSPECTS IMPORT ---------------- */
+// Conservative keyword check for council / AHB (Approved Housing Body) applicants —
+// these get auto-excluded alongside Alterations/Extensions and Funding=Public rows.
+// Deliberately narrow (avoids generic words like "trust") to reduce false positives;
+// anything missed here can still be caught by hand and set to "Not Applicable".
+const SOCIAL_KEYWORDS = [
+  'county council','city council','town council','approved housing body',
+  'housing association','clúid','cluid','túath housing','tuath housing',
+  'respond housing','fold housing','circle voluntary','oaklee housing',
+  'co-operative housing','cooperative housing ireland','peter mcverry trust',
+  'focus ireland','sonas housing','ó cualann','o cualann housing','muintir housing'
+];
+function isSocialOrCouncil(name){
+  const n = (name||'').toLowerCase();
+  return SOCIAL_KEYWORDS.some(kw => n.indexOf(kw) !== -1);
+}
+
+function parseBuildingInfoProspects(rows){
   const groups = {};
   rows.forEach(row=>{
     const pid = (getCol(row, ['Project ID','ProjectID','Project Id']) || '').toString().trim();
@@ -976,6 +1004,7 @@ function parseBuildingInfoRows(rows){
     const roleOf = r => (getCol(r, ['Role']) || '').trim().toLowerCase();
     const applicantRow = group.find(r => roleOf(r) === 'applicant');
     const agentRow = group.find(r => roleOf(r) === 'agent');
+    const architectRow = group.find(r => roleOf(r) === 'architect');
     const hasCompetitor = group.some(r => roleOf(r) === '3d visualisation consultants');
 
     const title = getCol(first, ['Project Title','ProjectTitle']);
@@ -984,63 +1013,64 @@ function parseBuildingInfoRows(rows){
     const buildType = getCol(first, ['Build Type','BuildType']);
     const decisionDateRaw = getCol(first, ['Decision Date','DecisionDate']);
     const value = parseFloat((getCol(first, ['Value']) || '').toString().replace(/[^0-9.-]/g,'')) || '';
+    const funding = (getCol(first, ['Funding']) || '').trim().toLowerCase();
 
-    const contactFrom = row => row ? {
-      company: getCol(row, ['Company Name','CompanyName']),
-      first: getCol(row, ['Contact First Name','First Name','FirstName']),
-      last: getCol(row, ['Contact Last Name','Last Name','LastName']),
-      email: getCol(row, ['Company Email','Contact Email','Email']),
-      phone: getCol(row, ['Company Phone','Contact Phone','Phone'])
-    } : null;
-    const applicant = contactFrom(applicantRow);
-    const agent = contactFrom(agentRow);
-
-    let priority = '';
+    // Exclusion checks
+    let excluded = false, excludeReason = null;
     const bt = (buildType||'').trim().toLowerCase();
     if(bt.indexOf('alteration') !== -1 || bt.indexOf('extension') !== -1){
-      priority = 'Excluded';
-    } else if(bt === 'new build'){
-      if(units === '' || units === null){
-        priority = ''; // unit count missing — don't guess, leave for manual review
-      } else {
-        const u = Number(units) || 0;
-        if(u >= 10) priority = 'Tier 1';
-        else if(u >= 6) priority = 'Tier 2';
-        else priority = 'Self-Build';
-      }
+      excluded = true; excludeReason = 'alteration';
+    } else if(funding === 'public'){
+      excluded = true; excludeReason = 'social';
+    } else if(applicantRow && isSocialOrCouncil(getCol(applicantRow, ['Company Name','CompanyName']))){
+      excluded = true; excludeReason = 'social';
     }
 
-    const planningGrantedDate = parseBuildingInfoDate(decisionDateRaw);
+    // Contact fallback chain: Applicant -> Agent -> Architect
+    let contactRow = applicantRow, contactRoleUsed = 'Applicant';
+    if(!contactRow){ contactRow = agentRow; contactRoleUsed = 'Agent'; }
+    if(!contactRow){ contactRow = architectRow; contactRoleUsed = 'Architect'; }
+    const contact = contactRow ? {
+      company: getCol(contactRow, ['Company Name','CompanyName']),
+      first: getCol(contactRow, ['Contact First Name','First Name','FirstName']),
+      last: getCol(contactRow, ['Contact Last Name','Last Name','LastName']),
+      email: getCol(contactRow, ['Company Email','Contact Email','Email']),
+      phone: getCol(contactRow, ['Company Phone','Contact Phone','Phone'])
+    } : null;
+
+    let tier = '';
+    if(hasCompetitor){
+      tier = 'Tier 4';
+    } else if(units !== ''){
+      const u = Number(units) || 0;
+      if(u >= 10) tier = 'Tier 1';
+      else if(u >= 6) tier = 'Tier 2';
+      else tier = 'Tier 3';
+    }
 
     return {
       externalId: pid,
       name: title || `BuildingInfo Project ${pid}`,
-      devLocation: county,
-      devUnits: units,
-      buildType: BUILD_TYPES.includes(buildType) ? buildType : (buildType||''),
-      planningGrantedDate,
-      value,
-      developerName: applicant ? applicant.company : '',
-      contactName: applicant ? [applicant.first, applicant.last].filter(Boolean).join(' ') : '',
-      email: applicant ? applicant.email : '',
-      phone: applicant ? applicant.phone : '',
-      agentName: agent ? agent.company : '',
-      agentContactName: agent ? [agent.first, agent.last].filter(Boolean).join(' ') : '',
-      agentEmail: agent ? agent.email : '',
-      agentPhone: agent ? agent.phone : '',
-      hasCompetitor,
-      priority
+      county, units, value, buildType,
+      decisionDate: parseBuildingInfoDate(decisionDateRaw),
+      tier, hasCompetitor,
+      contactRoleUsed: contactRow ? contactRoleUsed : '',
+      company: contact ? contact.company : '',
+      contactName: contact ? [contact.first, contact.last].filter(Boolean).join(' ') : '',
+      email: contact ? contact.email : '',
+      phone: contact ? contact.phone : '',
+      excluded, excludeReason
     };
   });
 }
 
-function openImportModal(){
+function openProspectImportModal(){
   const overlay = document.createElement('div');
   overlay.className='overlay';
   overlay.innerHTML = `
     <div class="modal" style="width:480px;">
       <h3>⬆ Import BuildingInfo CSV</h3>
-      <div class="page-sub" style="margin:-8px 0 14px;">Upload a fresh BuildingInfo export — it groups rows by Project ID, pulls the Applicant and Agent out as contacts, and auto-flags priority and competitor risk.</div>
+      <div class="page-sub" style="margin:-8px 0 14px;">Groups rows by Project ID, picks a contact via Applicant → Agent → Architect fallback, auto-tiers by units and competitor presence, and skips Alterations/Extensions and public/social schemes automatically.</div>
       <div class="field"><input type="file" id="importFile" accept=".csv"></div>
       <div id="importStatus"></div>
       <div class="modal-actions">
@@ -1065,46 +1095,42 @@ function openImportModal(){
       skipEmptyLines:true,
       complete: (res)=>{
         try{
-          const parsed = parseBuildingInfoRows(res.data);
-          const existingIds = new Set(state.leads.map(l=>l.externalId).filter(Boolean));
-          const toCreate = [];
-          const toSkip = [];
-          parsed.forEach(p=>{
-            if(p.externalId && existingIds.has(p.externalId)) toSkip.push(p);
-            else toCreate.push(p);
-          });
-          const excludedCount = toCreate.filter(p=>p.priority==='Excluded').length;
-          const competitorCount = toCreate.filter(p=>p.hasCompetitor).length;
+          const parsed = parseBuildingInfoProspects(res.data);
+          const existingIds = new Set(state.prospects.map(p=>p.externalId).filter(Boolean));
+          const excludedGroups = parsed.filter(p=>p.excluded);
+          const candidates = parsed.filter(p=>!p.excluded);
+          const toCreate = candidates.filter(p=> !existingIds.has(p.externalId));
+          const toSkip = candidates.filter(p=> existingIds.has(p.externalId));
+          const excludedAlteration = excludedGroups.filter(p=>p.excludeReason==='alteration').length;
+          const excludedSocial = excludedGroups.filter(p=>p.excludeReason==='social').length;
+          const competitorCount = toCreate.filter(p=>p.tier==='Tier 4').length;
 
           statusEl.innerHTML = `
             <div class="field" style="background:var(--panel-2);padding:12px 14px;border-radius:8px;">
               <div style="font-size:13px;line-height:1.7;">
-                <b>${toCreate.length}</b> new lead${toCreate.length===1?'':'s'} found<br>
+                <b>${toCreate.length}</b> new prospect${toCreate.length===1?'':'s'} found<br>
                 <b>${toSkip.length}</b> skipped (already exist)<br>
-                <b>${excludedCount}</b> flagged Excluded (alteration/extension)<br>
-                <b>${competitorCount}</b> flagged has-competitor
+                <b>${excludedGroups.length}</b> excluded (${excludedAlteration} alteration/extension, ${excludedSocial} social/council/AHB)<br>
+                <b>${competitorCount}</b> flagged Tier 4 (competitor)
               </div>
             </div>
             <button class="btn btn-accent" id="importConfirmBtn" style="width:100%;margin-top:12px;" ${toCreate.length===0?'disabled':''}>Confirm import (${toCreate.length})</button>
           `;
           const confirmBtn = overlay.querySelector('#importConfirmBtn');
           if(confirmBtn) confirmBtn.onclick = ()=>{
-            const dueDate = addDays(todayStr(), 1);
+            const today = todayStr();
             toCreate.forEach(p=>{
-              state.leads.push({
-                id: uid(), name: p.name, type:'B2B', stage: state.stages[0]||'New', source:'BuildingInfo',
-                accountId:'', contactName:p.contactName, email:p.email, phone:p.phone,
-                devUnits:p.devUnits, devLocation:p.devLocation, launchStage: LAUNCH_STAGES[0],
-                buildType:p.buildType, planningGrantedDate:p.planningGrantedDate, developerName:p.developerName,
-                agentName:p.agentName, agentContactName:p.agentContactName, agentEmail:p.agentEmail, agentPhone:p.agentPhone,
-                externalId:p.externalId, hasCompetitor:p.hasCompetitor, priority:p.priority,
-                nextAction:'Research + first outreach', nextActionDue:dueDate, nextActionTime:'',
-                value:p.value, assignedTo:'', notes:[], createdAt: Date.now()
+              state.prospects.push({
+                id: uid(), externalId: p.externalId, name: p.name, county: p.county,
+                units: p.units, value: p.value, decisionDate: p.decisionDate, buildType: p.buildType,
+                tier: p.tier, contactRoleUsed: p.contactRoleUsed, company: p.company,
+                contactName: p.contactName, email: p.email, phone: p.phone,
+                status: 'Not Contacted', notes: '', dateAdded: today, createdAt: Date.now()
               });
             });
-            saveLeads();
+            saveProspects();
             overlay.remove();
-            showToast(`Imported ${toCreate.length} lead${toCreate.length===1?'':'s'} from BuildingInfo`);
+            showToast(`Imported ${toCreate.length} prospect${toCreate.length===1?'':'s'} from BuildingInfo`);
             renderShell();
           };
         }catch(err){
@@ -1116,6 +1142,217 @@ function openImportModal(){
         statusEl.innerHTML = `<div class="page-sub" style="color:var(--danger);">Couldn't read that file: ${esc(err.message)}</div>`;
       }
     });
+  };
+}
+
+/* ---------------- PROSPECTS PAGE ---------------- */
+function renderProspects(main){
+  main.innerHTML = `
+    <div class="page-head">
+      <div><h1 class="page-title">Prospects</h1><div class="page-sub">BuildingInfo staging area — review here, then promote worked leads into the Pipeline</div></div>
+      <button class="btn btn-accent" id="importProspectsBtn">⬆ Import CSV</button>
+    </div>
+    <div class="filter-bar">
+      <select id="fpTier"><option value="">All tiers</option>${PROSPECT_TIERS.map(t=>`<option value="${t}" ${prospectFilters.tier===t?'selected':''}>${t}</option>`).join('')}</select>
+      <select id="fpCounty"><option value="">All counties</option>${[...new Set(state.prospects.map(p=>p.county).filter(Boolean))].sort().map(c=>`<option value="${c}" ${prospectFilters.county===c?'selected':''}>${c}</option>`).join('')}</select>
+      <select id="fpStatus"><option value="">All statuses</option>${PROSPECT_STATUSES.map(s=>`<option value="${s}" ${prospectFilters.status===s?'selected':''}>${s}</option>`).join('')}</select>
+      <button class="btn btn-ghost" id="fpReset">Reset to daily view</button>
+    </div>
+    <div id="prospectsTableWrap"></div>
+  `;
+  document.getElementById('importProspectsBtn').onclick = ()=> openProspectImportModal();
+  const tierSel = document.getElementById('fpTier');
+  const countySel = document.getElementById('fpCounty');
+  const statusSel = document.getElementById('fpStatus');
+  tierSel.onchange = ()=>{ prospectFilters.tier = tierSel.value; renderProspectsTable(); };
+  countySel.onchange = ()=>{ prospectFilters.county = countySel.value; renderProspectsTable(); };
+  statusSel.onchange = ()=>{ prospectFilters.status = statusSel.value; renderProspectsTable(); };
+  document.getElementById('fpReset').onclick = ()=>{
+    prospectFilters = { tier:'Tier 1', county:'', status:'Not Contacted' };
+    prospectSortKey = 'units'; prospectSortDir = -1;
+    renderProspects(main);
+  };
+  renderProspectsTable();
+}
+
+function renderProspectsTable(){
+  const wrap = document.getElementById('prospectsTableWrap');
+  let list = state.prospects.filter(p=>{
+    if(prospectFilters.tier && p.tier !== prospectFilters.tier) return false;
+    if(prospectFilters.county && p.county !== prospectFilters.county) return false;
+    if(prospectFilters.status && p.status !== prospectFilters.status) return false;
+    return true;
+  });
+  list = [...list].sort((a,b)=>{
+    let av = a[prospectSortKey], bv = b[prospectSortKey];
+    if(prospectSortKey==='units' || prospectSortKey==='value'){ av = Number(av)||0; bv = Number(bv)||0; }
+    else { av = av||''; bv = bv||''; }
+    if(av < bv) return -1*prospectSortDir;
+    if(av > bv) return 1*prospectSortDir;
+    return 0;
+  });
+
+  if(list.length===0){
+    wrap.innerHTML = `<div class="empty"><b>Nothing here</b>${state.prospects.length===0?'Import a BuildingInfo CSV to get started.':'No prospects match the current filters — try Reset to daily view or broaden your filters.'}</div>`;
+    return;
+  }
+
+  const cols = [
+    {key:'name',label:'Development'},{key:'county',label:'County'},
+    {key:'units',label:'Units'},{key:'value',label:'Value'},{key:'tier',label:'Tier'},
+    {key:'status',label:'Status'},{key:'company',label:'Contact'},{key:'dateAdded',label:'Added'}
+  ];
+  wrap.innerHTML = `
+    <table><thead><tr>${cols.map(c=>`<th data-key="${c.key}">${c.label}${prospectSortKey===c.key?(prospectSortDir===1?' ↑':' ↓'):''}</th>`).join('')}<th></th></tr></thead>
+    <tbody>${list.map(p=>`
+      <tr class="row" data-id="${p.id}">
+        <td>${esc(p.name)}</td><td>${esc(p.county)}</td><td>${p.units||'—'}</td><td>${p.value?fmtMoney(p.value):'—'}</td>
+        <td>${p.tier?`<span class="pill" style="border-color:${tierColor(p.tier)};color:${tierColor(p.tier)};">${esc(p.tier)}</span>`:'—'}</td>
+        <td><span class="pill">${esc(p.status)}</span></td>
+        <td>${esc(p.company || p.contactName || '—')}</td>
+        <td>${fmtDate(p.dateAdded)}</td>
+        <td>${p.status==='Promoted' ? '<span class="pill">Promoted</span>' : `<button class="btn btn-accent promote-btn" data-id="${p.id}" style="padding:6px 10px;font-size:12px;">Promote</button>`}</td>
+      </tr>`).join('')}</tbody></table>
+  `;
+  wrap.querySelectorAll('th[data-key]').forEach(th=>{
+    th.onclick = ()=>{
+      const key = th.dataset.key;
+      if(prospectSortKey===key) prospectSortDir *= -1; else { prospectSortKey = key; prospectSortDir = 1; }
+      renderProspectsTable();
+    };
+  });
+  wrap.querySelectorAll('tr.row').forEach(row=>{
+    row.onclick = (e)=>{
+      if(e.target.closest('.promote-btn')) return;
+      openProspectModal(state.prospects.find(p=>p.id===row.dataset.id));
+    };
+  });
+  wrap.querySelectorAll('.promote-btn').forEach(btn=>{
+    btn.onclick = (e)=>{ e.stopPropagation(); openPromoteModal(state.prospects.find(p=>p.id===btn.dataset.id)); };
+  });
+}
+
+function openProspectModal(p){
+  if(!p) return;
+  const overlay = document.createElement('div');
+  overlay.className='overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <h3>${esc(p.name)}</h3>
+      <div class="page-sub" style="margin:-8px 0 14px;">BuildingInfo Project ID: ${esc(p.externalId)} · Added ${fmtDate(p.dateAdded)}</div>
+      <div class="two-col">
+        <div class="field"><label>County</label><input value="${esc(p.county)}" disabled></div>
+        <div class="field"><label>Units</label><input value="${p.units||'—'}" disabled></div>
+      </div>
+      <div class="two-col">
+        <div class="field"><label>Value</label><input value="${p.value?fmtMoney(p.value):'—'}" disabled></div>
+        <div class="field"><label>Tier</label><input value="${p.tier||'Unclassified'}" disabled></div>
+      </div>
+      <div class="two-col">
+        <div class="field"><label>Build type</label><input value="${esc(p.buildType||'—')}" disabled></div>
+        <div class="field"><label>Decision date</label><input value="${fmtDate(p.decisionDate)}" disabled></div>
+      </div>
+      <div class="section-label">Contact (via ${esc(p.contactRoleUsed||'—')})</div>
+      <div class="two-col">
+        <div class="field"><label>Company</label><input value="${esc(p.company||'—')}" disabled></div>
+        <div class="field"><label>Contact name</label><input value="${esc(p.contactName||'—')}" disabled></div>
+      </div>
+      <div class="two-col">
+        <div class="field"><label>Email</label><input value="${esc(p.email||'—')}" disabled></div>
+        <div class="field"><label>Phone</label><input value="${esc(p.phone||'—')}" disabled></div>
+      </div>
+      <div class="section-label">Your review</div>
+      <div class="field"><label>Status</label>
+        <select id="pf_status">${PROSPECT_STATUSES.map(s=>`<option ${s===p.status?'selected':''}>${s}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label>Notes</label><textarea id="pf_notes" rows="4" placeholder="Your own notes while reviewing…">${esc(p.notes)}</textarea></div>
+      <div class="modal-actions">
+        <div><button class="btn btn-danger" id="delBtn">Delete</button></div>
+        <div class="modal-actions-right">
+          <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+          ${p.status!=='Promoted' ? '<button class="btn btn-call" id="promoteBtn">Promote to Pipeline</button>' : ''}
+          <button class="btn btn-accent" id="saveBtn">Save</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
+  overlay.querySelector('#cancelBtn').onclick = ()=> overlay.remove();
+  overlay.querySelector('#delBtn').onclick = ()=>{
+    state.prospects = state.prospects.filter(x=>x.id!==p.id);
+    saveProspects(); overlay.remove(); renderShell();
+  };
+  const promoteBtn = overlay.querySelector('#promoteBtn');
+  if(promoteBtn) promoteBtn.onclick = ()=>{ overlay.remove(); openPromoteModal(p); };
+  overlay.querySelector('#saveBtn').onclick = ()=>{
+    p.status = overlay.querySelector('#pf_status').value;
+    p.notes = overlay.querySelector('#pf_notes').value;
+    saveProspects(); overlay.remove(); renderShell();
+  };
+}
+
+function openPromoteModal(p){
+  if(!p) return;
+  if(p.status==='Promoted'){ showToast('Already promoted to Pipeline'); return; }
+  const defaultStage = state.stages.find(s=>s.trim().toLowerCase()==='new') || state.stages[0] || 'New';
+  const overlay = document.createElement('div');
+  overlay.className='overlay';
+  overlay.innerHTML = `
+    <div class="modal">
+      <h3>Promote to Pipeline</h3>
+      <div class="page-sub" style="margin:-8px 0 14px;">${esc(p.name)} — ${esc(p.county)}${p.units?', '+p.units+' units':''}</div>
+      <div class="field"><label>Stage</label>
+        <select id="pm_stage">${state.stages.map(s=>`<option ${s===defaultStage?'selected':''}>${s}</option>`).join('')}</select>
+      </div>
+      <div class="field"><label class="req">Next action</label><input id="pm_nextaction" value="Follow up on promoted BuildingInfo prospect"></div>
+      <div class="two-col">
+        <div class="field"><label class="req">Due date</label><input id="pm_nextdue" type="date" value="${addDays(todayStr(),1)}"></div>
+        <div class="field"><label>Time (optional)</label><input id="pm_nexttime" type="time"></div>
+      </div>
+      <div class="modal-actions">
+        <div></div>
+        <div class="modal-actions-right">
+          <button class="btn btn-ghost" id="pmCancel">Cancel</button>
+          <button class="btn btn-accent" id="pmConfirm">Create lead</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
+  overlay.querySelector('#pmCancel').onclick = ()=> overlay.remove();
+  overlay.querySelector('#pmConfirm').onclick = ()=>{
+    const nextAction = overlay.querySelector('#pm_nextaction').value.trim();
+    const nextDue = overlay.querySelector('#pm_nextdue').value;
+    if(!nextAction || !nextDue){ showToast('Every lead needs a next action + due date — no exceptions'); return; }
+    const stage = overlay.querySelector('#pm_stage').value;
+    const nextTime = overlay.querySelector('#pm_nexttime').value;
+
+    const already = state.leads.find(l=>l.externalId && l.externalId===p.externalId);
+    if(already){
+      showToast('A lead for this project already exists — marking prospect as Promoted');
+    } else {
+      const priority = p.tier==='Tier 1' ? 'Tier 1' : p.tier==='Tier 2' ? 'Tier 2' : p.tier==='Tier 3' ? 'Self-Build' : '';
+      const promoNote = `Promoted from BuildingInfo prospect (contact via ${p.contactRoleUsed||'n/a'}).` + (p.notes ? ` Prospect notes: ${p.notes}` : '');
+      state.leads.push({
+        id: uid(), name: p.name, type:'B2B', stage, source:'BuildingInfo',
+        accountId:'', contactName:p.contactName, email:p.email, phone:p.phone,
+        devUnits:p.units, devLocation:p.county, launchStage: LAUNCH_STAGES[0],
+        buildType:p.buildType, planningGrantedDate:p.decisionDate, developerName:p.company,
+        agentName:'', agentContactName:'', agentEmail:'', agentPhone:'',
+        externalId:p.externalId, hasCompetitor: p.tier==='Tier 4', priority,
+        nextAction, nextActionDue:nextDue, nextActionTime:nextTime,
+        value:p.value, assignedTo:'', notes:[{ id:uid(), text:promoNote, type:'note', author:session.name, ts:Date.now() }],
+        createdAt: Date.now()
+      });
+      saveLeads();
+    }
+    p.status = 'Promoted';
+    saveProspects();
+    overlay.remove();
+    showToast(`${p.name} promoted to Pipeline`);
+    renderShell();
   };
 }
 
