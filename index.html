@@ -218,7 +218,7 @@ const PROSPECT_TIER_COLORS = {'Tier 1':'#295e4d','Tier 2':'#5c8a73','Tier 3':'#b
 function tierColor(tier){ return PROSPECT_TIER_COLORS[tier] || 'var(--muted)'; }
 
 let state = {
-  leads: [], password: null, tasks: [], content: [], proposals: [], delivery: [], accounts: [], prospects: [],
+  leads: [], password: null, tasks: [], content: [], proposals: [], delivery: [], accounts: [], prospects: [], callLog: [],
   stages: DEFAULT_STAGES.slice(), taskStatuses: DEFAULT_TASK_STATUSES.slice(),
   contentStatuses: DEFAULT_CONTENT_STATUSES.slice(), proposalStatuses: DEFAULT_PROPOSAL_STATUSES.slice(),
   deliveryStages: DEFAULT_DELIVERY_STAGES.slice()
@@ -260,6 +260,27 @@ function dueClass(dateStr){
 function showToast(msg){
   const t=document.createElement('div'); t.className='toast'; t.textContent=msg;
   document.body.appendChild(t); setTimeout(()=>t.remove(),2600);
+}
+function confirmDialog(title, message, confirmLabel, onConfirm){
+  const overlay = document.createElement('div');
+  overlay.className='overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:380px;">
+      <h3>${esc(title)}</h3>
+      <div class="page-sub" style="margin:-8px 0 16px;">${esc(message)}</div>
+      <div class="modal-actions">
+        <div></div>
+        <div class="modal-actions-right">
+          <button class="btn btn-ghost" id="cdCancel">Cancel</button>
+          <button class="btn btn-danger" id="cdConfirm" style="border:1px solid var(--danger);">${esc(confirmLabel)}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
+  overlay.querySelector('#cdCancel').onclick = ()=> overlay.remove();
+  overlay.querySelector('#cdConfirm').onclick = ()=>{ overlay.remove(); onConfirm(); };
 }
 function startOfWeek(){
   const d = new Date(); const day = d.getDay(); const diff = (day===0?-6:1-day);
@@ -306,6 +327,7 @@ async function loadState(){
   state.delivery = await kvGet('crm:delivery', []);
   state.accounts = await kvGet('crm:accounts', []);
   state.prospects = await kvGet('crm:prospects', []);
+  state.callLog = await kvGet('crm:callLog', []);
   state.stages = await kvGet('crm:stages', DEFAULT_STAGES.slice());
   state.taskStatuses = await kvGet('crm:taskStatuses', DEFAULT_TASK_STATUSES.slice());
   state.contentStatuses = await kvGet('crm:contentStatuses', DEFAULT_CONTENT_STATUSES.slice());
@@ -344,6 +366,7 @@ async function saveProposals(){ await kvSet('crm:proposals', state.proposals); }
 async function saveDelivery(){ await kvSet('crm:delivery', state.delivery); }
 async function saveAccounts(){ await kvSet('crm:accounts', state.accounts); }
 async function saveProspects(){ await kvSet('crm:prospects', state.prospects); }
+async function saveCallLog(){ await kvSet('crm:callLog', state.callLog); }
 async function saveStages(){ await kvSet('crm:stages', state.stages); }
 async function saveTaskStatuses(){ await kvSet('crm:taskStatuses', state.taskStatuses); }
 async function saveContentStatuses(){ await kvSet('crm:contentStatuses', state.contentStatuses); }
@@ -736,12 +759,14 @@ function openActivityPicker(kind){
       <h3>${icon} Log ${kind==='call'?'a call':'an email'}</h3>
       <div class="field"><label>Which lead?</label><input id="cpSearch" placeholder="Search leads…"></div>
       <div class="notes-list" id="cpResults" style="max-height:280px;"></div>
+      <button type="button" class="btn btn-ghost" id="cpNoLead" style="width:100%;margin-top:10px;">Not about an existing lead — log it anyway</button>
       <div class="modal-actions"><div></div><div class="modal-actions-right"><button class="btn btn-ghost" id="cpCancel">Cancel</button></div></div>
     </div>
   `;
   document.body.appendChild(overlay);
   overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
   overlay.querySelector('#cpCancel').onclick = ()=> overlay.remove();
+  overlay.querySelector('#cpNoLead').onclick = ()=>{ overlay.remove(); openStandaloneLogModal(kind); };
   const search = overlay.querySelector('#cpSearch');
   const results = overlay.querySelector('#cpResults');
   const renderResults = ()=>{
@@ -757,6 +782,74 @@ function openActivityPicker(kind){
   search.oninput = renderResults;
   search.focus();
   renderResults();
+}
+
+function openStandaloneLogModal(kind){
+  const isCall = kind==='call';
+  const icon = isCall ? '📞' : '✉️';
+  const tags = isCall ? CALL_TAGS : EMAIL_TAGS;
+  let callType = 'new';
+  const overlay = document.createElement('div');
+  overlay.className='overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:420px;">
+      <h3>${icon} Log ${kind} — no lead</h3>
+      <div class="page-sub" style="margin:-8px 0 14px;">For discovery calls, cold contacts, or anyone not worth a full lead yet. This won't create or link to anything in the Pipeline, and won't disappear if a lead later gets deleted.</div>
+      <div class="field"><label class="req">Who did you contact?</label><input id="sl_who" placeholder="e.g. Jane at ABC Developments"></div>
+      ${isCall ? `
+      <div class="field"><label>Call type</label>
+        <div class="two-col">
+          <button type="button" class="btn call-type-btn" data-type="new" id="slNew">🆕 New outreach</button>
+          <button type="button" class="btn call-type-btn" data-type="followup" id="slFollowup">🔁 Follow-up</button>
+        </div>
+      </div>` : ''}
+      <div class="field"><label>Notes</label><textarea id="sl_text" rows="4" placeholder="What happened?"></textarea></div>
+      <div class="tag-row">
+        ${tags.map(t=>`<button type="button" class="tag-chip" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
+      </div>
+      <div class="modal-actions">
+        <div></div>
+        <div class="modal-actions-right">
+          <button class="btn btn-ghost" id="slCancel">Cancel</button>
+          <button class="btn btn-accent" id="slSave">Log ${kind}</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
+  overlay.querySelector('#slCancel').onclick = ()=> overlay.remove();
+  const who = overlay.querySelector('#sl_who');
+  const ta = overlay.querySelector('#sl_text');
+  who.focus();
+  if(isCall){
+    const slNew = overlay.querySelector('#slNew');
+    const slFollowup = overlay.querySelector('#slFollowup');
+    const refresh = ()=>{
+      slNew.classList.toggle('btn-accent', callType==='new');
+      slFollowup.classList.toggle('btn-accent', callType==='followup');
+    };
+    refresh();
+    slNew.onclick = ()=>{ callType='new'; refresh(); };
+    slFollowup.onclick = ()=>{ callType='followup'; refresh(); };
+  }
+  overlay.querySelectorAll('.tag-chip').forEach(chip=>{
+    chip.onclick = ()=>{
+      ta.value = ta.value.trim() ? ta.value.trim() + ' — ' + chip.dataset.tag : chip.dataset.tag;
+      ta.focus();
+    };
+  });
+  overlay.querySelector('#slSave').onclick = ()=>{
+    const whoVal = who.value.trim();
+    if(!whoVal){ showToast('Add who you contacted first'); return; }
+    const text = ta.value.trim() || (isCall ? 'Call logged' : 'Email logged');
+    const entry = { id: uid(), contactLabel: whoVal, text, type: kind, author: session.name, ts: Date.now(), leadId: null };
+    if(isCall) entry.callType = callType;
+    state.callLog.push(entry);
+    saveCallLog();
+    overlay.remove();
+    showToast(`${kind==='call'?'Call':'Email'} logged for ${whoVal}`);
+  };
 }
 
 function leadCard(l){
@@ -831,6 +924,9 @@ function collectActivityItems(){
         items.push({ ts:n.ts, author:n.author, type:n.type, callType: n.callType || 'new' });
       }
     });
+  });
+  state.callLog.forEach(n=>{
+    items.push({ ts:n.ts, author:n.author, type:n.type, callType: n.callType || 'new' });
   });
   return items;
 }
@@ -936,6 +1032,22 @@ function renderActivity(main){
           `).join('')}
         </tbody>
       </table>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h3>Unlinked calls &amp; emails</h3>
+      <div class="sub">Logged without a lead — discovery calls, cold contacts, anyone not in the Pipeline yet</div>
+      <div class="notes-list" style="margin-top:10px;">
+        ${(()=>{
+          const unlinked = [...state.callLog].filter(n=> !activityOwner || n.author===activityOwner).sort((a,b)=>b.ts-a.ts).slice(0,15);
+          if(!unlinked.length) return `<div style="color:var(--muted);font-size:12.5px;">Nothing logged yet — use "Log a call" or "Log an email" in the sidebar and choose "Not about an existing lead" when it's not a Pipeline contact.</div>`;
+          return unlinked.map(n=>{
+            const icon = n.type==='call' ? '📞' : '✉️';
+            const badge = n.type==='call' ? ` <span class="pill">${n.callType==='followup'?'Follow-up':'New outreach'}</span>` : '';
+            return `<div class="note-item"><b>${esc(n.contactLabel)}</b> — ${icon} ${esc(n.text)}${badge}<div class="note-meta">${esc(n.author)} · ${new Date(n.ts).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div></div>`;
+          }).join('');
+        })()}
+      </div>
     </div>
   `;
   main.querySelectorAll('.view-toggle button').forEach(b=>{
@@ -2064,9 +2176,9 @@ function openAccountModal(account){
 }
 
 /* ---------------- LEAD MODAL ---------------- */
-function openLeadModal(lead){
+function openLeadModal(lead, prefill){
   const isNew = !lead;
-  const l = lead || {
+  const l = lead || Object.assign({
     id: uid(), name:'', type:'B2B', stage:state.stages[0]||'New', source:SOURCES[0],
     accountId:'', contactName:'', email:'', phone:'',
     devUnits:'', devLocation:'', launchStage: LAUNCH_STAGES[0],
@@ -2075,7 +2187,7 @@ function openLeadModal(lead){
     externalId:'', hasCompetitor:false, priority:'',
     nextAction:'', nextActionDue:'', nextActionTime:'', value:'', assignedTo: session.name,
     notes:[], createdAt: Date.now()
-  };
+  }, prefill||{});
   const overlay = document.createElement('div');
   overlay.className='overlay';
   overlay.innerHTML = `
@@ -2204,8 +2316,36 @@ function openLeadModal(lead){
 
   const delBtn = overlay.querySelector('#delBtn');
   if(delBtn) delBtn.onclick = ()=>{
-    state.leads = state.leads.filter(x=>x.id!==l.id);
-    saveLeads(); overlay.remove(); renderShell();
+    const allNotes = l.notes || [];
+    const callEmailNotes = allNotes.filter(n=> n.type==='call' || n.type==='email');
+    const otherNotes = allNotes.length - callEmailNotes.length;
+    const doDelete = ()=>{
+      // Archive calls/emails into the permanent Activity log so deleting a lead
+      // never quietly shrinks past outreach stats on the Dashboard/Activity page —
+      // only the lead record itself (and any plain notes) goes away.
+      callEmailNotes.forEach(n=>{
+        state.callLog.push({
+          id: n.id, contactLabel: `${l.name} (deleted lead)`, text: n.text, type: n.type,
+          author: n.author, ts: n.ts, callType: n.callType, leadId: null
+        });
+      });
+      if(callEmailNotes.length) saveCallLog();
+      state.leads = state.leads.filter(x=>x.id!==l.id);
+      saveLeads(); overlay.remove(); renderShell();
+    };
+    if(allNotes.length > 0){
+      const parts = [];
+      if(callEmailNotes.length) parts.push(`${callEmailNotes.length} call/email${callEmailNotes.length===1?'':'s'} will be kept in your Activity stats (marked as a deleted lead)`);
+      if(otherNotes) parts.push(`${otherNotes} other note${otherNotes===1?'':'s'} will be permanently deleted`);
+      confirmDialog(
+        'Delete this lead?',
+        `${parts.join('. ')}. The lead record itself can't be recovered.`,
+        'Delete lead',
+        doDelete
+      );
+    } else {
+      doDelete();
+    }
   };
 
   overlay.querySelector('#saveBtn').onclick = ()=>{
