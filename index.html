@@ -148,6 +148,12 @@
   .kpi-tile{background:var(--panel-2);border:1px solid var(--border);border-radius:8px;padding:12px 10px;text-align:center;}
   .kpi-num{font-family:var(--mono);font-size:22px;font-weight:600;color:var(--accent);}
   .kpi-label{font-size:10.5px;color:var(--muted);margin-top:4px;line-height:1.3;}
+  .funnel-row{display:flex;flex-direction:column;gap:10px;margin-top:14px;}
+  .funnel-stage{display:flex;align-items:center;gap:12px;}
+  .funnel-label{width:150px;font-size:12.5px;color:var(--text);flex-shrink:0;}
+  .funnel-bar-track{flex:1;background:var(--panel-2);border-radius:6px;overflow:hidden;height:28px;}
+  .funnel-bar-fill{height:100%;border-radius:6px;display:flex;align-items:center;padding-left:10px;color:#fdfaf3;font-family:var(--mono);font-size:12.5px;font-weight:600;white-space:nowrap;}
+  .funnel-pct{width:52px;text-align:right;font-family:var(--mono);font-size:11.5px;color:var(--muted);flex-shrink:0;}
   .call-type-btn{width:100%;}
 
   /* Modal */
@@ -182,6 +188,7 @@
 const DEFAULT_STAGES = ['New','Contacted','Demo Booked','Demo Done','Proposal Sent','Won','Lost','Gone Quiet'];
 const DEFAULT_B2C_STAGES = ['New','Contacted','Consultation Booked','Consultation Done','Quote Sent','Won','Lost','Gone Quiet'];
 const B2C_PROJECT_TYPES = ['Self-Build','Extension','Renovation','Other'];
+const B2C_PLANNING_STAGES = ['Pre-Planning','Planning Submitted','Planning Granted','Construction'];
 const PALETTE = ['#9a9184','#7c9484','#5c8a73','#b89b6a','#a8703f','#295e4d','#b8463a','#c3b596','#6f8c7f','#8a6a45'];
 function colorFor(list, name){ const i = list.indexOf(name); return i>=0 ? PALETTE[i % PALETTE.length] : 'var(--accent)'; }
 
@@ -255,7 +262,7 @@ let calDate = new Date();
 let calFilters = { pipeline:true, content:true, tasks:true, delivery:true, owner:'' };
 let sortKey = 'nextActionDue';
 let sortDir = 1;
-let b2cFilters = { projectType:'', stage:'', owner:'' };
+let b2cFilters = { projectType:'', planningStage:'', stage:'', owner:'' };
 let b2cPipelineView = 'kanban';
 let b2cSortKey = 'nextActionDue';
 let b2cSortDir = 1;
@@ -539,6 +546,22 @@ function renderDashboard(main){
     .filter(t=> t.status!=='Done' && t.dueDate && new Date(t.dueDate+'T00:00:00') <= weekEnd)
     .sort((a,b)=> a.dueDate < b.dueDate ? -1 : 1);
 
+  // Sales funnel — all-time, pulled straight from Pipeline stages + logged outreach.
+  // Stage buckets match by keyword in the stage name, so it keeps working if you
+  // rename or reorder stages, as long as the words "demo"/"proposal"/"won" survive.
+  const funnelOutreach = collectActivityItems().filter(i=>i.type==='call' && i.callType==='new').length;
+  const stageHasWord = (word)=> new RegExp(word,'i');
+  const funnelDemo = state.leads.filter(l=> stageHasWord('demo').test(l.stage) || stageHasWord('proposal').test(l.stage) || stageHasWord('won').test(l.stage)).length;
+  const funnelProposal = state.leads.filter(l=> stageHasWord('proposal').test(l.stage) || stageHasWord('won').test(l.stage)).length;
+  const funnelWon = state.leads.filter(l=> stageHasWord('won').test(l.stage)).length;
+  const funnelBase = Math.max(funnelOutreach, 1);
+  const funnelStages = [
+    { label:'Outreach calls', count:funnelOutreach, color:'#295e4d' },
+    { label:'Reached demo', count:funnelDemo, color:'#5c8a73' },
+    { label:'Proposal sent', count:funnelProposal, color:'#b89b6a' },
+    { label:'Won', count:funnelWon, color:'#2fa370' }
+  ];
+
   main.innerHTML = `
     <div class="page-head">
       <div><h1 class="page-title">Dashboard</h1><div class="page-sub">${new Date().toLocaleDateString(undefined,{weekday:'long', day:'numeric', month:'long'})}</div></div>
@@ -588,6 +611,21 @@ function renderDashboard(main){
           ${stageBreakdown.map(s=>`<span class="stage-chip">${s.stage}: ${s.count}</span>`).join('')}
         </div>
       </div>
+    </div>
+
+    <div class="card" style="margin-top:16px;">
+      <h3>Sales funnel</h3>
+      <div class="sub">Outreach → Demo → Proposal → Won · all-time, pulled automatically from your Pipeline and call log</div>
+      <div class="funnel-row">
+        ${funnelStages.map(s=>`
+          <div class="funnel-stage">
+            <div class="funnel-label">${s.label}</div>
+            <div class="funnel-bar-track"><div class="funnel-bar-fill" style="width:${Math.max(s.count?4:0, Math.round(s.count/funnelBase*100))}%;background:${s.color};">${s.count}</div></div>
+            <div class="funnel-pct">${funnelOutreach ? Math.round(s.count/funnelBase*100)+'%' : '—'}</div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="page-sub" style="margin:10px 0 0;">Demo/Proposal/Won are counted from leads currently at or past that stage by name — rename a stage away from those words and it'll stop being picked up here.</div>
     </div>
   `;
   main.querySelectorAll('.action-item').forEach(el=>{
@@ -1842,6 +1880,7 @@ function renderB2cPipeline(main){
     <div class="filter-bar">
       <select id="fB2cType"><option value="">All project types</option>${B2C_PROJECT_TYPES.map(t=>`<option value="${t}" ${b2cFilters.projectType===t?'selected':''}>${t}</option>`).join('')}</select>
       <select id="fB2cStage"><option value="">All stages</option>${state.b2cStages.map(s=>`<option value="${s}" ${b2cFilters.stage===s?'selected':''}>${s}</option>`).join('')}</select>
+      <select id="fB2cPlanning"><option value="">All planning stages</option>${B2C_PLANNING_STAGES.map(p=>`<option value="${p}" ${b2cFilters.planningStage===p?'selected':''}>${p}</option>`).join('')}</select>
       <select id="fB2cOwner"><option value="">All owners</option>${OWNERS.map(o=>`<option value="${o}" ${b2cFilters.owner===o?'selected':''}>${o}</option>`).join('')}</select>
       <div class="view-toggle">
         <button data-v="kanban" class="${b2cPipelineView==='kanban'?'active':''}">Kanban</button>
@@ -1855,8 +1894,8 @@ function renderB2cPipeline(main){
     title:'B2C pipeline', statusKey:'b2cStages', itemsKey:'b2cLeads', fieldName:'stage',
     saveStatuses:saveB2cStages, saveItems:saveB2cLeads, onDone:()=>renderB2cPipeline(main)
   });
-  ['fB2cType','fB2cStage','fB2cOwner'].forEach((id,i)=>{
-    const key = ['projectType','stage','owner'][i];
+  ['fB2cType','fB2cPlanning','fB2cStage','fB2cOwner'].forEach((id,i)=>{
+    const key = ['projectType','planningStage','stage','owner'][i];
     const el = document.getElementById(id);
     el.onchange = ()=>{ b2cFilters[key]=el.value; renderB2cPipelineBody(); };
   });
@@ -1869,6 +1908,7 @@ function renderB2cPipeline(main){
 function applyB2cFilters(list){
   return list.filter(l=>{
     if(b2cFilters.projectType && l.projectType!==b2cFilters.projectType) return false;
+    if(b2cFilters.planningStage && l.planningStage!==b2cFilters.planningStage) return false;
     if(b2cFilters.stage && l.stage!==b2cFilters.stage) return false;
     if(b2cFilters.owner && l.assignedTo!==b2cFilters.owner) return false;
     return true;
@@ -1926,6 +1966,7 @@ function b2cLeadCard(l){
         </div>
       </div>
       <div class="lead-meta">${esc(l.projectType||'—')} · ${esc(l.source||'—')} · ${esc(l.assignedTo||'Unassigned')}${l.value?' · '+fmtMoney(l.value):''}</div>
+      ${l.planningStage ? `<div class="lead-meta" style="margin-top:2px;">📋 ${esc(l.planningStage)}</div>` : ''}
       <div class="lead-next ${dueClass(l.nextActionDue)}">${esc(l.nextAction||'No next action set')} — ${fmtDateTime(l.nextActionDue, l.nextActionTime)}</div>
     </div>
   `;
@@ -1942,7 +1983,7 @@ function renderB2cListView(body, list){
     return;
   }
   const cols = [
-    {key:'name',label:'Name'},{key:'projectType',label:'Project'},{key:'source',label:'Source'},{key:'stage',label:'Stage'},
+    {key:'name',label:'Name'},{key:'projectType',label:'Project'},{key:'planningStage',label:'Planning'},{key:'source',label:'Source'},{key:'stage',label:'Stage'},
     {key:'assignedTo',label:'Owner'},{key:'nextAction',label:'Next action'},
     {key:'nextActionDue',label:'Due'},{key:'value',label:'Value'}
   ];
@@ -1950,7 +1991,7 @@ function renderB2cListView(body, list){
     <table><thead><tr>${cols.map(c=>`<th data-key="${c.key}">${c.label}${b2cSortKey===c.key?(b2cSortDir===1?' ↑':' ↓'):''}</th>`).join('')}<th></th></tr></thead>
     <tbody>${sorted.map(l=>`
       <tr class="row" data-id="${l.id}">
-        <td>${esc(l.name)}</td><td>${esc(l.projectType||'—')}</td><td>${esc(l.source||'—')}</td><td>${esc(l.stage)}</td><td>${esc(l.assignedTo||'—')}</td>
+        <td>${esc(l.name)}</td><td>${esc(l.projectType||'—')}</td><td>${esc(l.planningStage||'—')}</td><td>${esc(l.source||'—')}</td><td>${esc(l.stage)}</td><td>${esc(l.assignedTo||'—')}</td>
         <td>${esc(l.nextAction||'—')}</td><td class="${dueClass(l.nextActionDue)}">${fmtDateTime(l.nextActionDue,l.nextActionTime)}</td>
         <td>${l.value?fmtMoney(l.value):'—'}</td>
         <td>
@@ -2088,6 +2129,7 @@ function openB2cLeadModal(lead){
   const isNew = !lead;
   const l = lead || {
     id: uid(), name:'', projectType: B2C_PROJECT_TYPES[0], source:SOURCES[0], stage: state.b2cStages[0]||'New',
+    planningStage: B2C_PLANNING_STAGES[0],
     accountId:'', phone:'', email:'', location:'',
     nextAction:'', nextActionDue:'', nextActionTime:'', value:'', assignedTo: session.name,
     notes:[], attachments:[], createdAt: Date.now()
@@ -2108,8 +2150,11 @@ function openB2cLeadModal(lead){
         <div class="field"><label>Stage</label><select id="f_stage">${state.b2cStages.map(s=>`<option ${s===l.stage?'selected':''}>${s}</option>`).join('')}</select></div>
         <div class="field"><label>Assigned to</label><select id="f_owner">${OWNERS.map(o=>`<option ${o===l.assignedTo?'selected':''}>${o}</option>`).join('')}</select></div>
       </div>
-      <div class="field"><label>Account (for repeat clients)</label>
-        <select id="f_account"><option value="">— none / one-off —</option>${state.accounts.map(a=>`<option value="${a.id}" ${a.id===l.accountId?'selected':''}>${esc(a.name)}</option>`).join('')}</select>
+      <div class="two-col">
+        <div class="field"><label>Planning stage</label><select id="f_planningstage">${B2C_PLANNING_STAGES.map(p=>`<option ${p===l.planningStage?'selected':''}>${p}</option>`).join('')}</select></div>
+        <div class="field"><label>Account (for repeat clients)</label>
+          <select id="f_account"><option value="">— none / one-off —</option>${state.accounts.map(a=>`<option value="${a.id}" ${a.id===l.accountId?'selected':''}>${esc(a.name)}</option>`).join('')}</select>
+        </div>
       </div>
 
       <div class="section-label">Contact</div>
@@ -2192,6 +2237,7 @@ function openB2cLeadModal(lead){
     if(!nextAction || !nextDue){ showToast('Every client needs a next action + due date — no exceptions'); return; }
     l.name = name;
     l.projectType = overlay.querySelector('#f_ptype').value;
+    l.planningStage = overlay.querySelector('#f_planningstage').value;
     l.source = overlay.querySelector('#f_source').value;
     l.stage = overlay.querySelector('#f_stage').value;
     l.assignedTo = overlay.querySelector('#f_owner').value;
@@ -3080,7 +3126,10 @@ function openLeadModal(lead, prefill){
       <button class="btn" id="addNoteBtn" type="button">Add note</button>
 
       <div class="modal-actions">
-        <div>${!isNew?'<button class="btn btn-danger" id="delBtn">Delete lead</button>':''}</div>
+        <div style="display:flex;gap:8px;">
+          ${!isNew?'<button class="btn btn-danger" id="delBtn">Delete lead</button>':''}
+          ${!isNew?'<button class="btn btn-ghost" id="toProspectBtn">↩ Move to Prospects</button>':''}
+        </div>
         <div class="modal-actions-right">
           <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
           <button class="btn btn-accent" id="saveBtn">Save</button>
@@ -3154,6 +3203,44 @@ function openLeadModal(lead, prefill){
     } else {
       doDelete();
     }
+  };
+
+  const toProspectBtn = overlay.querySelector('#toProspectBtn');
+  if(toProspectBtn) toProspectBtn.onclick = ()=>{
+    const allNotesP = l.notes || [];
+    const callEmailNotesP = allNotesP.filter(n=> n.type==='call' || n.type==='email');
+    const doMove = ()=>{
+      callEmailNotesP.forEach(n=>{
+        state.callLog.push({
+          id: n.id, contactLabel: `${l.name} (moved to Prospects)`, text: n.text, type: n.type,
+          author: n.author, ts: n.ts, callType: n.callType, leadId: null
+        });
+      });
+      if(callEmailNotesP.length) saveCallLog();
+      const plainNotes = allNotesP.filter(n=>n.type==='note').map(n=>n.text).join(' | ');
+      state.prospects.push({
+        id: uid(), externalId: l.externalId||'', name: l.name, county: l.devLocation||'',
+        units: l.devUnits||'', value: l.value||'', decisionDate: l.planningGrantedDate||'',
+        buildType: l.buildType||'', tier: ['Tier 1','Tier 2'].includes(l.priority) ? l.priority : '',
+        contactRoleUsed: l.contactName ? 'Applicant' : '', company: l.developerName||'',
+        contactName: l.contactName||'', email: l.email||'', phone: l.phone||'',
+        status: 'Not Contacted', notes: plainNotes ? `Moved back from Pipeline: ${plainNotes}` : 'Moved back from Pipeline.',
+        dateAdded: todayStr(), createdAt: Date.now()
+      });
+      (l.attachments||[]).forEach(a=> deleteFileData(a.id));
+      state.leads = state.leads.filter(x=>x.id!==l.id);
+      saveLeads(); saveProspects();
+      overlay.remove();
+      showToast(l.name + ' moved to Prospects');
+      currentTab = 'prospects';
+      renderShell();
+    };
+    confirmDialog(
+      'Move this lead to Prospects?',
+      `This removes it from the Pipeline and adds it to Prospects as Not Contacted. Call/email history is kept in your Activity stats; any plain notes are copied into the prospect's Notes field.`,
+      'Move to Prospects',
+      doMove
+    );
   };
 
   overlay.querySelector('#saveBtn').onclick = ()=>{
