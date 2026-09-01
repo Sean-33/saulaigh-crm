@@ -736,6 +736,13 @@ function renderKanban(body, list){
 
 const CALL_TAGS = ['Left voicemail','No answer','Requested proposal','Wants a demo','Interested','Not now'];
 const STARTER_OBJECTIONS = ['Price / budget','Not ready / timing','Already have a supplier','Needs to consult partner','Not interested in visualisation','No decision-making authority'];
+const CONTACT_TYPES = ['Gatekeeper','Decision-maker','Influencer','Existing Contact'];
+const DEV_STAGES = ['Planning','Pre-launch','Recently commenced','Off-plan sales','Showhouse open','Selling'];
+const DEV_SIZES = ['Under 25','25–50','50–100','100+'];
+const CURRENT_MARKETING = ['None','In-house','External','Mixed'];
+const PRIMARY_OPPORTUNITIES = ['CGI','Website','VR / Virtual Showhouse','Brochure','Full Package','Other'];
+const INTEREST_LEVELS = ['Cold','Curious','Interested','Strong Interest'];
+const FOLLOWUP_TYPES = ['Requested callback','Demo follow-up','Proposal follow-up','No response','Future development','Timing','Other'];
 const STARTER_APPROACHES = ['Cold intro','Referral opener','Case study lead','Value-prop first','Portfolio-led'];
 // Datalist options grow as you actually use new values — this pulls every approach
 // and objection typed so far (across B2B + B2C calls) plus the starter suggestions.
@@ -746,6 +753,40 @@ function knownApproaches(){
 function knownObjections(){
   const used = (state.calls||[]).map(c=>c.objection).filter(Boolean);
   return [...new Set([...STARTER_OBJECTIONS, ...used])];
+}
+// Shared "qualification" block used by every call-log form (main, B2C, Prospect) —
+// one place to change field order/options rather than three.
+function qualificationFieldsHtml(prefix){
+  const opt = (list)=> `<option value="">— optional —</option>${list.map(t=>`<option>${esc(t)}</option>`).join('')}`;
+  return `
+    <div class="two-col">
+      <div class="field"><label>Contact type</label><select id="${prefix}_contacttype">${opt(CONTACT_TYPES)}</select></div>
+      <div class="field"><label>Interest level</label><select id="${prefix}_interest">${opt(INTEREST_LEVELS)}</select></div>
+    </div>
+    <div class="two-col">
+      <div class="field"><label>Development stage</label><select id="${prefix}_devstage">${opt(DEV_STAGES)}</select></div>
+      <div class="field"><label>Development size</label><select id="${prefix}_devsize">${opt(DEV_SIZES)}</select></div>
+    </div>
+    <div class="two-col">
+      <div class="field"><label>Current marketing</label><select id="${prefix}_marketing">${opt(CURRENT_MARKETING)}</select></div>
+      <div class="field"><label>Primary opportunity</label><select id="${prefix}_opportunity">${opt(PRIMARY_OPPORTUNITIES)}</select></div>
+    </div>
+  `;
+}
+function followupTypeFieldHtml(prefix){
+  return `<div class="field" id="${prefix}_followupTypeWrap" style="display:none;"><label>Follow-up type</label><select id="${prefix}_followuptype">${FOLLOWUP_TYPES.map(t=>`<option>${esc(t)}</option>`).join('')}</select></div>`;
+}
+function readQualificationFields(overlay, prefix){
+  const followupEl = overlay.querySelector('#'+prefix+'_followuptype');
+  return {
+    contactType: overlay.querySelector('#'+prefix+'_contacttype').value,
+    interestLevel: overlay.querySelector('#'+prefix+'_interest').value,
+    devStage: overlay.querySelector('#'+prefix+'_devstage').value,
+    devSize: overlay.querySelector('#'+prefix+'_devsize').value,
+    currentMarketing: overlay.querySelector('#'+prefix+'_marketing').value,
+    primaryOpportunity: overlay.querySelector('#'+prefix+'_opportunity').value,
+    followUpType: followupEl ? followupEl.value : ''
+  };
 }
 const EMAIL_TAGS = ['Sent info pack','Sent proposal','Sent quote','Followed up','No reply yet','Requested call'];
 
@@ -873,6 +914,7 @@ function openCallLogForm(lead, onSaved){
         <div class="field"><label>Duration (minutes)</label><input id="cl_duration" type="number" min="0" step="1" placeholder="e.g. 4"></div>
         <div class="field"><label>Outcome</label><select id="cl_outcome">${CALL_OUTCOMES.map(o=>`<option>${esc(o)}</option>`).join('')}</select></div>
       </div>
+      ${qualificationFieldsHtml('cl')}
       <div class="two-col">
         <div class="field"><label>Approach / script used</label>
           <input id="cl_approach" list="approachList" placeholder="e.g. Cold intro">
@@ -889,6 +931,7 @@ function openCallLogForm(lead, onSaved){
           <button type="button" class="btn call-type-btn" data-type="followup" id="ctFollowup">🔁 Follow-up</button>
         </div>
       </div>
+      ${followupTypeFieldHtml('cl')}
       <div class="field"><label>Notes</label><textarea id="cl_notes" rows="4" placeholder="What happened?"></textarea></div>
       <div class="tag-row">
         ${CALL_TAGS.map(t=>`<button type="button" class="tag-chip" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
@@ -911,9 +954,11 @@ function openCallLogForm(lead, onSaved){
 
   const ctNew = overlay.querySelector('#ctNew');
   const ctFollowup = overlay.querySelector('#ctFollowup');
+  const followupWrap = overlay.querySelector('#cl_followupTypeWrap');
   const refreshCallType = ()=>{
     ctNew.classList.toggle('btn-accent', callType==='new');
     ctFollowup.classList.toggle('btn-accent', callType==='followup');
+    if(followupWrap) followupWrap.style.display = callType==='followup' ? '' : 'none';
   };
   refreshCallType();
   ctNew.onclick = ()=>{ callType='new'; refreshCallType(); };
@@ -946,10 +991,12 @@ function openCallLogForm(lead, onSaved){
     const approach = overlay.querySelector('#cl_approach').value.trim();
     const objection = overlay.querySelector('#cl_objection').value.trim();
     const notes = notesTa.value.trim();
+    const qualification = readQualificationFields(overlay, 'cl');
 
     const entry = {
       id: uid(), contactName, phone, leadId: linkedLeadId,
       durationMinutes, outcome, callType, approach, objection, notes,
+      ...qualification,
       author: session.name, ts: Date.now()
     };
     state.calls = state.calls || [];
@@ -1346,13 +1393,14 @@ function renderActivity(main){
       <div class="sub">Every dial logged through the Calls dashboard — click "📞 Log a call" in the sidebar to add one</div>
       <div class="notes-list" style="margin-top:10px;">
         ${recentCalls.length ? recentCalls.map(c=>{
-          const leadName2 = c.leadId ? leadName(c.leadId) : (c.b2cLeadId ? b2cLeadName(c.b2cLeadId) : '');
+          const leadName2 = c.leadId ? leadName(c.leadId) : (c.b2cLeadId ? b2cLeadName(c.b2cLeadId) : (c.prospectId ? prospectName(c.prospectId) : ''));
           return `<div class="note-item" data-call-id="${c.id}">
             <b>${esc(c.contactName)}</b>${c.phone?' · '+esc(c.phone):''}${leadName2?' · 🔗 '+esc(leadName2):''}
             ${c.outcome ? `<span class="pill" style="border-color:${OUTCOME_COLORS[c.outcome]||'var(--border)'};color:${OUTCOME_COLORS[c.outcome]||'var(--muted)'};margin-left:4px;">${esc(c.outcome)}</span>` : ''}
             ${c.durationMinutes?` <span class="pill">${c.durationMinutes}m</span>`:''}
             ${c.approach?` <span class="pill">🎯 ${esc(c.approach)}</span>`:''}
             ${c.objection?` <span class="pill" style="color:var(--danger);border-color:var(--danger);">⛔ ${esc(c.objection)}</span>`:''}
+            ${c.followUpType?` <span class="pill">🔁 ${esc(c.followUpType)}</span>`:''}
             ${c.notes ? `<div style="margin-top:3px;">${esc(c.notes)}</div>` : ''}
             <div class="note-meta">${esc(c.author)} · ${new Date(c.ts).toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'})}</div>
             <div class="call-audio-slot" data-call-id="${c.id}" style="margin-top:8px;">
@@ -1560,6 +1608,109 @@ function parseBuildingInfoProspects(rows){
   });
 }
 
+function openProspectCallLogForm(prospect, onSaved){
+  if(!prospect) return;
+  const hadPriorCall = (state.calls||[]).some(c=>c.prospectId===prospect.id);
+  let callType = hadPriorCall ? 'followup' : 'new';
+  const overlay = document.createElement('div');
+  overlay.className='overlay';
+  overlay.innerHTML = `
+    <div class="modal" style="width:460px;">
+      <h3>📞 Log call — ${esc(prospect.name)}</h3>
+      <div class="page-sub" style="margin:-8px 0 12px;display:flex;gap:14px;flex-wrap:wrap;">
+        ${prospect.contactName?`<span>${esc(prospect.contactName)}</span>`:''}
+        ${prospect.phone?`<a href="tel:${esc(prospect.phone)}" style="color:var(--accent);">${esc(prospect.phone)}</a>`:''}
+        ${prospect.email?`<a href="mailto:${esc(prospect.email)}" style="color:var(--accent);">${esc(prospect.email)}</a>`:''}
+      </div>
+      <div class="two-col">
+        <div class="field"><label>Duration (minutes)</label><input id="pc_duration" type="number" min="0" step="1" placeholder="e.g. 4"></div>
+        <div class="field"><label>Outcome</label><select id="pc_outcome"><option value="">— optional —</option>${CALL_OUTCOMES.map(o=>`<option>${esc(o)}</option>`).join('')}</select></div>
+      </div>
+      <div class="two-col">
+        <div class="field"><label>Approach / script used</label>
+          <input id="pc_approach" list="prospectApproachList" placeholder="e.g. Cold intro">
+          <datalist id="prospectApproachList">${knownApproaches().map(a=>`<option value="${esc(a)}">`).join('')}</datalist>
+        </div>
+        <div class="field"><label>Objection raised (if any)</label>
+          <input id="pc_objection" list="prospectObjectionList" placeholder="e.g. Price / budget">
+          <datalist id="prospectObjectionList">${knownObjections().map(o=>`<option value="${esc(o)}">`).join('')}</datalist>
+        </div>
+      </div>
+      <div class="field">
+        <label>What happened?</label>
+        <textarea id="pc_text" rows="4" placeholder="e.g. Spoke to the developer, interested but reviewing budget"></textarea>
+      </div>
+      ${qualificationFieldsHtml('pc')}
+      <div class="field"><label>Call type</label>
+        <div class="two-col">
+          <button type="button" class="btn call-type-btn" data-type="new" id="ctNew">🆕 New outreach</button>
+          <button type="button" class="btn call-type-btn" data-type="followup" id="ctFollowup">🔁 Follow-up</button>
+        </div>
+      </div>
+      ${followupTypeFieldHtml('pc')}
+      <div class="tag-row">
+        ${CALL_TAGS.map(t=>`<button type="button" class="tag-chip" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
+      </div>
+      <div class="page-sub" style="margin:2px 0 0;">This won't change the prospect's Status — update that yourself once you know how it went.</div>
+      <div class="modal-actions">
+        <div></div>
+        <div class="modal-actions-right">
+          <button class="btn btn-ghost" id="pcCancel">Cancel</button>
+          <button class="btn btn-accent" id="pcSave">Log call</button>
+        </div>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
+  overlay.querySelector('#pcCancel').onclick = ()=> overlay.remove();
+  const ta = overlay.querySelector('#pc_text');
+  ta.focus();
+  const ctNew = overlay.querySelector('#ctNew');
+  const ctFollowup = overlay.querySelector('#ctFollowup');
+  const followupWrap = overlay.querySelector('#pc_followupTypeWrap');
+  const refreshCallType = ()=>{
+    ctNew.classList.toggle('btn-accent', callType==='new');
+    ctFollowup.classList.toggle('btn-accent', callType==='followup');
+    if(followupWrap) followupWrap.style.display = callType==='followup' ? '' : 'none';
+  };
+  refreshCallType();
+  ctNew.onclick = ()=>{ callType='new'; refreshCallType(); };
+  ctFollowup.onclick = ()=>{ callType='followup'; refreshCallType(); };
+  overlay.querySelectorAll('.tag-chip').forEach(chip=>{
+    chip.onclick = ()=>{
+      ta.value = ta.value.trim() ? ta.value.trim() + ' — ' + chip.dataset.tag : chip.dataset.tag;
+      ta.focus();
+    };
+  });
+  overlay.querySelector('#pcSave').onclick = ()=>{
+    const text = ta.value.trim() || 'Call logged';
+    const durationMinutes = Number(overlay.querySelector('#pc_duration').value) || 0;
+    const outcome = overlay.querySelector('#pc_outcome').value;
+    const approach = overlay.querySelector('#pc_approach').value.trim();
+    const objection = overlay.querySelector('#pc_objection').value.trim();
+    const qualification = readQualificationFields(overlay, 'pc');
+
+    const stamp = new Date().toLocaleString(undefined,{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'});
+    const logLine = `[${stamp}] 📞 ${text}`;
+    prospect.notes = prospect.notes ? `${prospect.notes}\n${logLine}` : logLine;
+    saveProspects();
+
+    state.calls = state.calls || [];
+    state.calls.push({
+      id: uid(), contactName: prospect.contactName || prospect.name, phone: prospect.phone||'',
+      leadId: null, b2cLeadId: null, prospectId: prospect.id,
+      durationMinutes, outcome, approach, objection, ...qualification, callType, notes: text,
+      author: session.name, ts: Date.now()
+    });
+    saveCalls();
+
+    overlay.remove();
+    showToast('Call logged for ' + prospect.name);
+    if(onSaved) onSaved(); else renderShell();
+  };
+}
+
 function openProspectImportModal(){
   const overlay = document.createElement('div');
   overlay.className='overlay';
@@ -1723,7 +1874,10 @@ function renderProspectsTable(){
         <td><span class="pill">${esc(p.status)}</span></td>
         <td>${esc(p.company || p.contactName || '—')}</td>
         <td>${fmtDate(p.dateAdded)}</td>
-        <td>${p.status==='Promoted' ? '<span class="pill">Promoted</span>' : `<button class="btn btn-accent promote-btn" data-id="${p.id}" style="padding:6px 10px;font-size:12px;">Promote</button>`}</td>
+        <td>
+          <button class="quick-call-btn" data-quickcall="${p.id}" title="Log call">📞</button>
+          ${p.status==='Promoted' ? '<span class="pill">Promoted</span>' : `<button class="btn btn-accent promote-btn" data-id="${p.id}" style="padding:6px 10px;font-size:12px;">Promote</button>`}
+        </td>
       </tr>`).join('')}</tbody></table>
   `;
   wrap.querySelectorAll('th[data-key]').forEach(th=>{
@@ -1735,12 +1889,15 @@ function renderProspectsTable(){
   });
   wrap.querySelectorAll('tr.row').forEach(row=>{
     row.onclick = (e)=>{
-      if(e.target.closest('.promote-btn')) return;
+      if(e.target.closest('.promote-btn') || e.target.closest('.quick-call-btn')) return;
       openProspectModal(state.prospects.find(p=>p.id===row.dataset.id));
     };
   });
   wrap.querySelectorAll('.promote-btn').forEach(btn=>{
     btn.onclick = (e)=>{ e.stopPropagation(); openPromoteModal(state.prospects.find(p=>p.id===btn.dataset.id)); };
+  });
+  wrap.querySelectorAll('.quick-call-btn').forEach(btn=>{
+    btn.onclick = (e)=>{ e.stopPropagation(); openProspectCallLogForm(state.prospects.find(p=>p.id===btn.dataset.quickcall)); };
   });
 }
 
@@ -1785,6 +1942,7 @@ function openProspectModal(p){
         <div>${!isNew?'<button class="btn btn-danger" id="delBtn">Delete</button>':''}</div>
         <div class="modal-actions-right">
           <button class="btn btn-ghost" id="cancelBtn">Cancel</button>
+          ${!isNew ? '<button class="btn btn-call" id="logCallBtn">📞 Log call</button>' : ''}
           ${(!isNew && p.status!=='Promoted') ? '<button class="btn btn-call" id="promoteBtn">Promote to Pipeline</button>' : ''}
           <button class="btn btn-accent" id="saveBtn">Save</button>
         </div>
@@ -1801,6 +1959,8 @@ function openProspectModal(p){
   };
   const promoteBtn = overlay.querySelector('#promoteBtn');
   if(promoteBtn) promoteBtn.onclick = ()=>{ overlay.remove(); openPromoteModal(p); };
+  const logCallBtn = overlay.querySelector('#logCallBtn');
+  if(logCallBtn) logCallBtn.onclick = ()=>{ overlay.remove(); openProspectCallLogForm(p, ()=> openProspectModal(p)); };
   overlay.querySelector('#saveBtn').onclick = ()=>{
     const name = overlay.querySelector('#pf_name').value.trim();
     if(!name){ showToast('Name is required'); return; }
@@ -1886,6 +2046,7 @@ function openPromoteModal(p){
 
 /* ---------------- B2C PIPELINE ---------------- */
 function b2cLeadName(id){ const l = state.b2cLeads.find(x=>x.id===id); return l ? l.name : ''; }
+function prospectName(id){ const p = state.prospects.find(x=>x.id===id); return p ? p.name : ''; }
 
 function renderB2cPipeline(main){
   main.innerHTML = `
@@ -2070,12 +2231,14 @@ function openB2cCallLogForm(lead, onSaved){
         <label>What happened?</label>
         <textarea id="qc_text" rows="4" placeholder="e.g. Talked through options, sending a quote"></textarea>
       </div>
+      ${qualificationFieldsHtml('qc')}
       <div class="field"><label>Call type</label>
         <div class="two-col">
           <button type="button" class="btn call-type-btn" data-type="new" id="ctNew">🆕 New outreach</button>
           <button type="button" class="btn call-type-btn" data-type="followup" id="ctFollowup">🔁 Follow-up</button>
         </div>
       </div>
+      ${followupTypeFieldHtml('qc')}
       <div class="tag-row">
         ${CALL_TAGS.map(t=>`<button type="button" class="tag-chip" data-tag="${esc(t)}">${esc(t)}</button>`).join('')}
       </div>
@@ -2101,9 +2264,11 @@ function openB2cCallLogForm(lead, onSaved){
   ta.focus();
   const ctNew = overlay.querySelector('#ctNew');
   const ctFollowup = overlay.querySelector('#ctFollowup');
+  const followupWrap = overlay.querySelector('#qc_followupTypeWrap');
   const refreshCallType = ()=>{
     ctNew.classList.toggle('btn-accent', callType==='new');
     ctFollowup.classList.toggle('btn-accent', callType==='followup');
+    if(followupWrap) followupWrap.style.display = callType==='followup' ? '' : 'none';
   };
   refreshCallType();
   ctNew.onclick = ()=>{ callType='new'; refreshCallType(); };
@@ -2128,6 +2293,7 @@ function openB2cCallLogForm(lead, onSaved){
     saveB2cLeads();
     // Feed into the shared Calls dashboard stats too — b2cLeadId keeps it distinct
     // from B2B-linked calls so "Recent calls" can show the right name.
+    const qualification = readQualificationFields(overlay, 'qc');
     state.calls = state.calls || [];
     state.calls.push({
       id: uid(), contactName: lead.name, phone: lead.phone||'', leadId: null, b2cLeadId: lead.id,
@@ -2135,6 +2301,7 @@ function openB2cCallLogForm(lead, onSaved){
       outcome: overlay.querySelector('#qc_outcome').value,
       approach: overlay.querySelector('#qc_approach').value.trim(),
       objection: overlay.querySelector('#qc_objection').value.trim(),
+      ...qualification,
       callType, notes: text, author: session.name, ts: Date.now()
     });
     saveCalls();
