@@ -178,6 +178,24 @@
   .tag-row{display:flex;flex-wrap:wrap;gap:6px;margin:-6px 0 16px;}
   .tag-chip{font-family:var(--sans);font-size:11.5px;font-weight:500;background:var(--panel-2);border:1px solid var(--border);color:var(--muted);border-radius:20px;padding:5px 11px;cursor:pointer;}
   .tag-chip:hover{border-color:var(--accent);color:var(--accent);}
+  /* Briefs */
+  .modal.brief-modal{width:min(1040px,96vw);}
+  .brief-layout{display:grid;grid-template-columns:minmax(0,1fr) 280px;gap:20px;align-items:start;}
+  .brief-side{position:sticky;top:0;}
+  @media (max-width:860px){.brief-layout{grid-template-columns:1fr;}.brief-side{position:static;}}
+  .brief-chips{display:flex;flex-wrap:wrap;gap:6px;}
+  label.brief-chip{display:inline-flex;align-items:center;gap:7px;text-transform:none;letter-spacing:0;font-size:12.5px;font-weight:500;color:var(--text);background:var(--panel-2);border:1px solid var(--border);border-radius:20px;padding:5px 11px;margin:0;cursor:pointer;}
+  .brief-chip input{width:auto;margin:0;accent-color:var(--accent);}
+  .brief-group-name{font-size:12px;font-weight:600;color:var(--muted);margin:10px 0 6px;}
+  .brief-deliv{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;}
+  .brief-deliv-row{display:flex;align-items:center;justify-content:space-between;gap:8px;border:1px solid var(--border);border-radius:7px;padding:6px 8px;background:#fff;}
+  .brief-deliv-row.on{border-color:var(--accent);box-shadow:inset 3px 0 0 var(--accent);}
+  .brief-deliv-row select{width:auto;padding:4px 6px;font-size:12px;}
+  .brief-deliv-row select:disabled{opacity:.35;}
+  .brief-gaps{margin:0;padding-left:18px;font-size:12.5px;line-height:1.55;}
+  .brief-task{padding:6px 0;border-bottom:1px solid var(--border);}
+  .brief-task:last-child{border-bottom:none;}
+  .tag-chip.on{background:var(--accent);border-color:var(--accent);color:#fdfaf3;}
   .toast{position:fixed;bottom:22px;right:22px;background:var(--panel-2);border:1px solid var(--accent);color:var(--text);padding:11px 16px;border-radius:8px;font-size:13px;z-index:100;}
 </style>
 </head>
@@ -245,7 +263,7 @@ const PROSPECT_STATUSES = ['Not Contacted','Contacted — No Response','Promoted
 
 let state = {
   leads: [], password: null, tasks: [], content: [], proposals: [], delivery: [], accounts: [], prospects: [], callLog: [], calls: [],
-  b2cLeads: [],
+  b2cLeads: [], briefs: [],
   stages: DEFAULT_STAGES.slice(), taskStatuses: DEFAULT_TASK_STATUSES.slice(),
   contentStatuses: DEFAULT_CONTENT_STATUSES.slice(), proposalStatuses: DEFAULT_PROPOSAL_STATUSES.slice(),
   deliveryStages: DEFAULT_DELIVERY_STAGES.slice(), b2cStages: DEFAULT_B2C_STAGES.slice()
@@ -376,6 +394,7 @@ async function loadState(){
   state.callLog = await kvGet('crm:callLog', []);
   state.calls = await kvGet('crm:calls', []);
   state.b2cLeads = await kvGet('crm:b2cLeads', []);
+  state.briefs = await kvGet('crm:briefs', []);
   state.b2cStages = await kvGet('crm:b2cStages', DEFAULT_B2C_STAGES.slice());
   state.stages = await kvGet('crm:stages', DEFAULT_STAGES.slice());
   state.taskStatuses = await kvGet('crm:taskStatuses', DEFAULT_TASK_STATUSES.slice());
@@ -492,6 +511,7 @@ function renderShell(){
       ${navItem('tasks','Tasks')}
       ${navItem('content','Content')}
       ${navItem('proposals','Proposals')}
+      ${navItem('briefs','Briefs')}
       ${navItem('delivery','Delivery')}
       ${navItem('activity','Calls')}
       <button class="btn btn-call" id="globalCallBtn" style="width:100%;margin-top:14px;">📞 Log a call</button>
@@ -517,6 +537,7 @@ function renderShell(){
   else if(currentTab==='tasks') renderTasks(main);
   else if(currentTab==='content') renderContent(main);
   else if(currentTab==='proposals') renderProposals(main);
+  else if(currentTab==='briefs') renderBriefs(main);
   else if(currentTab==='delivery') renderDelivery(main);
   else if(currentTab==='activity') renderActivity(main);
 }
@@ -2566,7 +2587,7 @@ function renderTaskBoard(){
         <div class="col-body">${tasks.map(t=>`
           <div class="lead-card" draggable="true" data-id="${t.id}" style="--stage-color:${colorFor(state.taskStatuses,status)}">
             <div class="lead-title">${esc(t.title)}</div>
-            <div class="lead-meta">${esc(t.assignedTo||'Unassigned')} · <span class="priority-${t.priority}">${esc(t.priority)}</span>${t.linkedLeadId?' · '+esc(leadName(t.linkedLeadId)):''}</div>
+            <div class="lead-meta">${esc(t.assignedTo||'Unassigned')} · <span class="priority-${t.priority}">${esc(t.priority)}</span>${t.linkedLeadId?' · '+esc(leadName(t.linkedLeadId)):''}${t.linkedBriefId&&briefById(t.linkedBriefId)?' · 📋 brief':''}</div>
             ${t.dueDate?`<div class="lead-next ${dueClass(t.dueDate)}">${fmtDate(t.dueDate)}</div>`:''}
           </div>
         `).join('')}</div>
@@ -2597,6 +2618,7 @@ function openTaskModal(task){
     <div class="modal">
       <h3>${isNew?'New task':'Edit task'}</h3>
       <div class="field"><label class="req">Title</label><input id="f_title" value="${esc(t.title)}" placeholder="e.g. Build Oakhill dashboard feature"></div>
+      ${t.linkedBriefId && briefById(t.linkedBriefId) ? `<div class="field"><button type="button" class="btn btn-call" id="taskBriefBtn">✨ Open brief &amp; AI prompt: ${esc(briefTitle(t.linkedBriefId))}</button></div>` : ''}
       <div class="two-col">
         <div class="field"><label>Due date</label><input id="f_due" type="date" value="${esc(t.dueDate)}"></div>
         <div class="field"><label>Priority</label><select id="f_priority">${PRIORITIES.map(p=>`<option ${p===t.priority?'selected':''}>${p}</option>`).join('')}</select></div>
@@ -2620,6 +2642,8 @@ function openTaskModal(task){
   document.body.appendChild(overlay);
   overlay.onclick = e=>{ if(e.target===overlay) overlay.remove(); };
   overlay.querySelector('#cancelBtn').onclick = ()=> overlay.remove();
+  const taskBriefBtn = overlay.querySelector('#taskBriefBtn');
+  if(taskBriefBtn) taskBriefBtn.onclick = ()=>{ overlay.remove(); openPromptViewer(briefById(t.linkedBriefId), t.promptKey); };
   const delBtn = overlay.querySelector('#delBtn');
   if(delBtn) delBtn.onclick = ()=>{ state.tasks = state.tasks.filter(x=>x.id!==t.id); saveTasks(); overlay.remove(); renderShell(); };
   overlay.querySelector('#saveBtn').onclick = ()=>{
@@ -2944,6 +2968,562 @@ function openDeliveryModal(item){
     if(isNew) state.delivery.push(d);
     saveDelivery(); overlay.remove(); renderShell();
   };
+}
+
+/* ---------------- BRIEFS ---------------- */
+// A development brief is filled in with the client (e.g. live in a kick-off meeting).
+// "Create plan" turns it into Tasks for Sean & Dylan, a Delivery project, an Account
+// (if the client is new), and ready-to-paste AI prompts for Claude / ChatGPT.
+const BRIEF_BUYERS = ['First-time buyers','Young families','Trade-up buyers','Downsizers','Commuters','Investors'];
+const BRIEF_BUILD_STAGES = ['Pre-planning','Planning granted','Under construction','Completed'];
+const BRIEF_BRAND_STATUS = ['Has branding already','Needs a logo / branding','Use the developer’s branding'];
+// Default owner per deliverable is only a starting point: change it per brief in the form.
+const BRIEF_DELIVERABLES = [
+  {id:'strategy', group:'Strategy', label:'Marketing strategy & messaging', owner:'Sean',
+    steps:[['Positioning & key messages',-42]]},
+  {id:'branding', group:'Strategy', label:'Logo & development branding', owner:'Sean',
+    steps:[['Logo concepts (3 options)',-49],['Final logo & brand sheet',-40]]},
+  {id:'cgi_ext', group:'Visuals', label:'Exterior CGIs / streetscapes', owner:'Dylan',
+    steps:[['Model build & external finishes',-35],['Render exterior views',-24],['Client review & CGI revisions',-17]]},
+  {id:'cgi_int', group:'Visuals', label:'Interior CGIs', owner:'Dylan',
+    steps:[['Interior styling & renders',-24],['Client review & interior revisions',-17]]},
+  {id:'aerial', group:'Visuals', label:'Aerial site CGI', owner:'Dylan',
+    steps:[['Aerial site CGI',-21]]},
+  {id:'floorplans', group:'Visuals', label:'Marketing floorplans', owner:'Dylan',
+    steps:[['Draw marketing floorplans',-28],['Client check of floorplans',-21]]},
+  {id:'siteplan', group:'Visuals', label:'Coloured site plan', owner:'Dylan',
+    steps:[['Coloured site plan',-21]]},
+  {id:'brochure', group:'Print & web', label:'Brochure', owner:'Sean',
+    steps:[['Brochure copy draft',-28],['Brochure layout & design',-14],['Client proof & print-ready files',-5]]},
+  {id:'website', group:'Print & web', label:'Website (new or redo)', owner:'Sean',
+    steps:[['Sitemap & content gathered',-35],['Website design & build',-14],['Client review & go live',-2]]},
+  {id:'social', group:'Print & web', label:'Social media launch pack', owner:'Sean',
+    steps:[['Social launch pack: posts & captions',-7]]},
+  {id:'email', group:'Print & web', label:'Email campaign', owner:'Sean',
+    steps:[['Launch email sequence',-5]]},
+  {id:'signage', group:'Print & web', label:'Site signage & hoarding', owner:'Sean',
+    steps:[['Site board & hoarding artwork',-30]]},
+  {id:'video', group:'Motion & immersive', label:'CGI flythrough video', owner:'Dylan',
+    steps:[['Video script & storyboard',-30],['Animation & render',-14],['Edit, music & deliver',-5]]},
+  {id:'drone', group:'Motion & immersive', label:'Drone video', owner:'Dylan',
+    steps:[['Drone shoot',-21],['Drone edit',-10]]},
+  {id:'showhouse', group:'Motion & immersive', label:'Digital Showhouse / VR', owner:'Dylan',
+    steps:[['Digital Showhouse setup',-10]]},
+  {id:'tour', group:'Motion & immersive', label:'Virtual tour', owner:'Dylan',
+    steps:[['Virtual tour',-12]]}
+];
+const BRIEF_DELIV = {}; BRIEF_DELIVERABLES.forEach(d=> BRIEF_DELIV[d.id]=d);
+const BRIEF_STYLE_RULES = 'House style: Irish English. No em dashes. Avoid clichés such as "nestled", "stunning", "boasts", "haven", "perfect for families", "luxurious living". Never invent facts, prices, sizes, dates or distances: where something is not given above, write it as a [square-bracket placeholder] so we can fill it in. CGI images must carry "CGI for illustrative purposes only". The BER must appear wherever homes are advertised.';
+
+let briefSearch = '';
+async function saveBriefs(){ await kvSet('crm:briefs', state.briefs); }
+function briefById(id){ return (state.briefs||[]).find(b=>b.id===id); }
+function briefTitle(b){ if(typeof b==='string') b = briefById(b); return b ? (b.dev.name || (b.client.company ? b.client.company+' (unnamed development)' : 'Untitled brief')) : ''; }
+function briefDeadline(b){ return b.deadline || b.dev.launch || ''; }
+function blankBrief(){
+  return { id: uid(), createdAt: Date.now(), createdBy: session.name, status:'Draft', accountId:'',
+    client:{company:'', contact:'', email:'', phone:'', joint:''},
+    dev:{name:'', location:'', homes:'', houseTypes:'', stage:'', launch:'', website:''},
+    story:{theme:'', sellingPoints:'', buyers:[], amenities:'', priceRange:'', ber:'', spec:''},
+    brand:{status:'', colours:'', references:''},
+    deliverables:{}, deadline:'', filesLink:'', notes:'', attachments:[], generated:{}, deliveryId:'' };
+}
+function briefTasks(b){ return state.tasks.filter(t=>t.linkedBriefId===b.id); }
+
+function briefGaps(b){
+  const d = b.deliverables||{}; const has = id=>!!d[id];
+  const gaps = [];
+  const anyCopy = has('brochure')||has('website')||has('social')||has('email')||has('signage');
+  const anyCGI = has('cgi_ext')||has('cgi_int')||has('aerial')||has('video');
+  if(!b.client.company) gaps.push('Client company');
+  if(!b.client.contact) gaps.push('Client contact name');
+  if(!b.dev.name) gaps.push('Development name (or tick branding to get name ideas)');
+  if(!b.dev.location) gaps.push('Location');
+  if(!b.dev.homes) gaps.push('Number of homes');
+  if(!b.dev.houseTypes) gaps.push('House types & sizes');
+  if(!briefDeadline(b)) gaps.push('Deadline or sales launch date');
+  if(!Object.keys(d).length) gaps.push('Which deliverables they want');
+  if(anyCopy || has('strategy')){
+    if(!(b.story.buyers||[]).length) gaps.push('Target buyers');
+    if(!b.story.sellingPoints) gaps.push('Key selling points');
+    if(!b.story.amenities) gaps.push('Nearby amenities & commute times');
+  }
+  if(anyCopy){
+    if(!b.story.ber) gaps.push('Expected BER');
+    if(!b.story.spec) gaps.push('Key specification (heating, solar, kitchens, windows)');
+    if(!b.story.priceRange) gaps.push('Price range (and whether to show it)');
+    if(!b.brand.status) gaps.push('Branding: have it, need it, or use the developer’s');
+  }
+  if(has('website') && !b.dev.website) gaps.push('Current website address (for the redo)');
+  if(b.brand.status==='Has branding already' && !b.brand.colours) gaps.push('Brand colours & fonts / logo files');
+  if((anyCGI || has('floorplans') || has('siteplan')) && !(b.attachments||[]).length && !b.filesLink) gaps.push('Drawings: floor plans, elevations, site layout');
+  if(anyCGI) gaps.push('External finishes schedule (brick, render, roof, windows)');
+  return gaps;
+}
+
+function briefContext(b){
+  const L = [];
+  const add = (k,v)=>{ if(!v || !String(v).trim()) return; const lines = String(v).trim().split(/\n+/).map(x=>x.trim()).filter(Boolean);
+    L.push(lines.length>1 ? `${k}:\n${lines.map(x=>'  - '+x).join('\n')}` : `${k}: ${lines[0]}`); };
+  add('Development name', b.dev.name || 'Not decided yet');
+  add('Developer', b.client.company + (b.client.joint ? ` (joint development with ${b.client.joint})` : ''));
+  add('Location', b.dev.location);
+  add('Number of homes', b.dev.homes);
+  add('House types', b.dev.houseTypes);
+  add('Build stage', b.dev.stage);
+  add('Sales launch', b.dev.launch ? fmtLongDate(b.dev.launch) : '');
+  add('Target buyers', (b.story.buyers||[]).join(', '));
+  add('Theme / feel', b.story.theme);
+  add('Key selling points', b.story.sellingPoints);
+  add('Nearby amenities', b.story.amenities);
+  add('Price range', b.story.priceRange);
+  add('Expected BER', b.story.ber);
+  add('Key specification', b.story.spec);
+  add('Branding', [b.brand.status, b.brand.colours].filter(Boolean).join('. '));
+  add('References they like', b.brand.references);
+  add('Current website', b.dev.website);
+  add('Other notes', b.notes);
+  return L.join('\n');
+}
+function fmtLongDate(s){ if(!s) return ''; const d = new Date(s+'T00:00:00'); return d.toLocaleDateString('en-IE',{day:'numeric',month:'long',year:'numeric'}); }
+
+function buildBriefPrompts(b){
+  const d = b.deliverables||{}; const has = id=>!!d[id];
+  const ctx = briefContext(b);
+  const gaps = briefGaps(b).filter(g=>!/^Which deliverables|^Client/.test(g));
+  const head = `I run Saulaigh Visualisation Studios, an Irish architectural visualisation and property marketing studio. We are marketing a new-homes development for a developer client.\n\nDEVELOPMENT BRIEF\n${ctx}` +
+    (gaps.length ? `\n\nNot confirmed yet: ${gaps.join('; ')}.` : '');
+  const tail = `\n\n${BRIEF_STYLE_RULES}`;
+  const P = [];
+  const push = (id, title, ask, opts={})=> P.push({ id, title, text: `${head}\n\n${ask}${opts.noStyle?'':tail}` });
+  const name = b.dev.name || 'the development';
+
+  push('strategy','Marketing strategy',
+`TASK
+Act as a senior new-homes marketing strategist in Ireland. Produce:
+1. A one-sentence positioning statement for ${name}.
+2. Three key messages, each with one supporting proof point taken from the brief.
+3. Two short buyer personas based on the target buyers.
+4. A channel plan (website, Daft/MyHome, social, email, site signage, launch event) with what each channel should do.
+5. A week-by-week launch timeline from now until the sales launch${briefDeadline(b)?` (${fmtLongDate(briefDeadline(b))})`:''}.
+6. A list of questions we still need the developer to answer.`);
+
+  if(has('branding')) push('branding','Logo & branding',
+`TASK
+Act as a property brand designer.
+${b.dev.name ? '' : '1. Suggest 10 development names that suit the location and theme, with a one-line reason each, avoiding names already common on Irish estates.\n'}${b.dev.name?'1':'2'}. Propose 3 distinct logo concepts for ${name}. For each: the idea, typography (with free font suggestions), a colour palette with hex codes, and how it works on a site hoarding and on Instagram.
+${b.dev.name?'2':'3'}. For each concept, write a ready-to-use image-generation prompt for a flat vector logo on a plain white background, no mock-ups, no extra text beyond the development name.`, {noStyle:true});
+
+  if(has('brochure')) push('brochure','Brochure copy',
+`TASK
+Write the copy for a ${b.dev.homes ? b.dev.homes+'-home ' : ''}development brochure, page by page:
+- Cover: headline and one line beneath it.
+- Welcome page (about 120 words).
+- Location & lifestyle page, using the amenities given.
+- One page per house type: a short intro (about 60 words) and a room list placeholder for the floorplan.
+- Specification page, grouped (exterior, interior, kitchen, heating & energy, sustainability), plus the BER.
+- About the developer${b.client.joint ? 's' : ''}.
+- Back cover: selling agent contact block with [placeholders] and a legal disclaimer.
+Also give 3 alternative cover headlines.`);
+
+  if(has('website')) push('website','Website content',
+`TASK
+We are ${b.dev.website ? `redoing the current website (${b.dev.website})` : 'building a new website'} for ${name}. Produce:
+1. A sitemap (keep it to 5-7 pages: home, homes/house types, location, specification, gallery, register interest/contact, and any you recommend).
+2. Full copy for the home page: hero headline, subline, 3 highlight blocks, and calls to action.
+3. Short copy for each other page.
+4. An SEO title (max 60 characters) and meta description (max 155 characters) for each page.
+5. A "Register your interest" form: which fields to ask, and the thank-you message.`);
+
+  if(has('social')) push('social','Social media launch pack',
+`TASK
+Plan a 10-post launch campaign for Instagram, Facebook and LinkedIn running from teaser to launch day to the first viewing weekend. For each post give: the week, the format (single image, carousel, reel), which visual to use (CGI, floorplan, location shot, drone), the caption, and up to 8 hashtags. Include one carousel that walks through a house type and one post aimed at the agent's audience.`);
+
+  if(has('email')) push('email','Email campaign',
+`TASK
+Write a 3-email sequence for people who registered interest: 1) launch announcement, 2) house types and prices, 3) viewing day invitation. For each: subject line, preview text, body (under 150 words) and one call to action.`);
+
+  if(has('signage')) push('signage','Site signage & hoarding',
+`TASK
+Write the copy for a main site board and a run of 4 hoarding panels: headline, one supporting line each, the call to action and the contact block with [placeholders]. Keep every line readable from a passing car (max 7 words for headlines).`);
+
+  if(has('video')) push('video','Flythrough video script',
+`TASK
+Write a 60-90 second CGI flythrough script for ${name}. Give a shot list in a table: shot number, camera move (drone approach, street-level glide, interior walkthrough), what is on screen, on-screen text, and voice-over line. Suggest the music mood and pacing. Then cut it down to a 15-second vertical version for Instagram Reels.`);
+
+  if(has('drone')) push('drone','Drone shot list',
+`TASK
+Write a drone shot list for filming the site and surroundings of ${name}: 8-10 shots with the move, height, what it shows and why it sells the location. Include the best time of day and a note on Irish Aviation Authority drone rules we need to check before flying.`, {noStyle:true});
+
+  if(has('cgi_ext')||has('cgi_int')||has('aerial')) push('cgi','CGI views & mood',
+`TASK
+Help plan the CGI images (${['cgi_ext','cgi_int','aerial'].filter(has).map(k=>BRIEF_DELIV[k].label.toLowerCase()).join(', ')}).
+1. Recommend the camera views that will sell these homes to the target buyers, and why each one matters.
+2. For each view: time of day, season, sky, landscaping maturity, people and cars (how many, what they're doing), and interior styling if relevant.
+3. Suggest a consistent look across all images that matches the theme.
+4. For each view, write a short mood-reference image prompt we can use to show the client the intended atmosphere before rendering.`, {noStyle:true});
+
+  if(has('floorplans')) push('floorplans','Floorplan room descriptions',
+`TASK
+For each house type, write a 40-60 word description to sit beside the marketing floorplan, plus a clean room list (ground floor, first floor) with [m²] placeholders for each room. Note that handed versions are available where relevant.`);
+
+  if(has('showhouse')||has('tour')) push('faq','Buyer FAQ (showhouse / AI assistant)',
+`TASK
+Write 20 questions a buyer would ask about ${name}, with answers drawn only from the brief. Group them (the homes, specification & energy, location, buying process incl. Help to Buy, timelines). Where the brief doesn't give the answer, write the answer as a [placeholder] and add it to a separate list called "Answers we need from the developer".`);
+
+  return P;
+}
+function briefSummaryText(b){
+  const del = Object.keys(b.deliverables||{}).map(k=>`- ${BRIEF_DELIV[k]?BRIEF_DELIV[k].label:k} (${b.deliverables[k].owner})`).join('\n');
+  const gaps = briefGaps(b);
+  return `SAULAIGH DEVELOPMENT BRIEF\n${briefTitle(b)}\n\nCLIENT\n${[b.client.company,b.client.contact,b.client.email,b.client.phone].filter(Boolean).join('\n')}\n\n${briefContext(b)}\n\nDELIVERABLES\n${del||'- none yet'}\nDeadline: ${briefDeadline(b)?fmtLongDate(briefDeadline(b)):'not set'}${b.filesLink?`\nFiles: ${b.filesLink}`:''}${gaps.length?`\n\nSTILL NEEDED\n${gaps.map(g=>'- '+g).join('\n')}`:''}`;
+}
+function copyText(text){
+  if(navigator.clipboard && window.isSecureContext){ return navigator.clipboard.writeText(text).then(()=>true).catch(()=>fallbackCopy(text)); }
+  return Promise.resolve(fallbackCopy(text));
+}
+function fallbackCopy(text){
+  const ta = document.createElement('textarea'); ta.value = text; ta.style.position='fixed'; ta.style.opacity='0';
+  document.body.appendChild(ta); ta.select(); let ok=false; try{ ok = document.execCommand('copy'); }catch(e){} ta.remove(); return ok;
+}
+
+function renderBriefs(main){
+  const briefs = (state.briefs||[]).slice().sort((a,b)=> (b.createdAt||0)-(a.createdAt||0));
+  main.innerHTML = `
+    <div class="page-head">
+      <div><h1 class="page-title">Briefs</h1><div class="page-sub">Fill one in with the client, then create the plan: tasks for Sean &amp; Dylan, a delivery project and AI prompts.</div></div>
+      <button class="btn btn-accent" id="newBriefBtn">+ New brief</button>
+    </div>
+    <div class="search-bar"><input id="briefSearch" placeholder="Search briefs…" value="${esc(briefSearch)}"></div>
+    <div class="card" style="padding:0;overflow:auto;" id="briefTable"></div>
+  `;
+  document.getElementById('newBriefBtn').onclick = ()=> openBriefModal();
+  const s = document.getElementById('briefSearch');
+  s.oninput = ()=>{ briefSearch = s.value; renderBriefTable(briefs); };
+  renderBriefTable(briefs);
+}
+function renderBriefTable(briefs){
+  const q = briefSearch.trim().toLowerCase();
+  const list = briefs.filter(b=> !q || [briefTitle(b), b.client.company, b.dev.location].join(' ').toLowerCase().includes(q));
+  const el = document.getElementById('briefTable');
+  if(!list.length){ el.innerHTML = `<div class="empty"><b>${briefs.length?'No matches':'No briefs yet'}</b>${briefs.length?'':'Start one in your next client meeting.'}</div>`; return; }
+  el.innerHTML = `<table><thead><tr><th>Development</th><th>Client</th><th>Deliverables</th><th>Deadline</th><th>Tasks done</th><th>Status</th><th></th></tr></thead><tbody>${
+    list.map(b=>{
+      const tasks = briefTasks(b); const done = tasks.filter(t=>t.status==='Done').length;
+      const nDel = Object.keys(b.deliverables||{}).length; const gaps = briefGaps(b).length;
+      return `<tr class="row" data-id="${b.id}">
+        <td><b>${esc(briefTitle(b))}</b>${b.dev.location?`<div style="color:var(--muted);font-size:12px;">${esc(b.dev.location)}</div>`:''}</td>
+        <td>${esc(b.client.company||'—')}</td>
+        <td>${nDel}</td>
+        <td><span class="${briefDeadline(b)?dueClass(briefDeadline(b)):''}">${fmtDate(briefDeadline(b))}</span></td>
+        <td>${tasks.length?`${done} / ${tasks.length}`:'—'}</td>
+        <td><span class="pill">${esc(b.status)}</span>${gaps?` <span class="pill" style="color:var(--warn);">${gaps} missing</span>`:''}</td>
+        <td><button class="btn sm brief-prompts-btn" data-id="${b.id}">✨ AI prompts</button></td>
+      </tr>`; }).join('')
+  }</tbody></table>`;
+  el.querySelectorAll('tr.row').forEach(tr=>{ tr.onclick = ()=> openBriefModal(briefById(tr.dataset.id)); });
+  el.querySelectorAll('.brief-prompts-btn').forEach(btn=>{ btn.onclick = e=>{ e.stopPropagation(); openPromptViewer(briefById(btn.dataset.id)); }; });
+}
+
+function openBriefModal(existing){
+  const isNew = !existing;
+  const b = existing ? JSON.parse(JSON.stringify(existing)) : blankBrief();
+  b.attachments = b.attachments || [];
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  const groups = [...new Set(BRIEF_DELIVERABLES.map(d=>d.group))];
+  overlay.innerHTML = `
+    <div class="modal brief-modal">
+      <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:12px;margin-bottom:6px;">
+        <h3 style="margin:0;">${isNew?'New development brief':'Brief: '+esc(briefTitle(b))}</h3>
+        <span class="pill">${esc(b.status)}</span>
+      </div>
+      <div class="brief-layout">
+        <div class="brief-form">
+          <div class="section-label">Client</div>
+          <div class="field"><label>Existing account</label>
+            <select id="b_account"><option value="">— new client (an account is created when you save) —</option>${state.accounts.map(a=>`<option value="${a.id}" ${a.id===b.accountId?'selected':''}>${esc(a.name)}</option>`).join('')}</select></div>
+          <div class="two-col">
+            <div class="field"><label class="req">Company</label><input id="b_company" value="${esc(b.client.company)}"></div>
+            <div class="field"><label>Contact name</label><input id="b_contact" value="${esc(b.client.contact)}"></div>
+          </div>
+          <div class="two-col">
+            <div class="field"><label>Email</label><input id="b_email" value="${esc(b.client.email)}"></div>
+            <div class="field"><label>Phone</label><input id="b_phone" value="${esc(b.client.phone)}"></div>
+          </div>
+          <div class="field"><label>Joint development with (if any)</label><input id="b_joint" value="${esc(b.client.joint)}"></div>
+
+          <div class="section-label">Development</div>
+          <div class="two-col">
+            <div class="field"><label>Development name</label><input id="b_devname" value="${esc(b.dev.name)}" placeholder="Leave blank if not decided"></div>
+            <div class="field"><label>Location</label><input id="b_location" value="${esc(b.dev.location)}" placeholder="Townland, town, county"></div>
+          </div>
+          <div class="two-col">
+            <div class="field"><label>Number of homes</label><input id="b_homes" type="number" min="0" value="${esc(b.dev.homes)}"></div>
+            <div class="field"><label>Build stage</label><select id="b_stage"><option value="">—</option>${BRIEF_BUILD_STAGES.map(s=>`<option ${s===b.dev.stage?'selected':''}>${s}</option>`).join('')}</select></div>
+          </div>
+          <div class="field"><label>House types</label><textarea id="b_types" rows="2" placeholder="e.g. 8 × 3-bed semi (110m²), 4 × 4-bed detached (145m²)">${esc(b.dev.houseTypes)}</textarea></div>
+          <div class="two-col">
+            <div class="field"><label>Sales launch date</label><input id="b_launch" type="date" value="${esc(b.dev.launch)}"></div>
+            <div class="field"><label>Current website (if redoing)</label><input id="b_website" value="${esc(b.dev.website)}" placeholder="www…"></div>
+          </div>
+
+          <div class="section-label">The story</div>
+          <div class="field"><label>Who are the buyers?</label>
+            <div class="brief-chips">${BRIEF_BUYERS.map(x=>`<label class="brief-chip"><input type="checkbox" data-buyer="${esc(x)}" ${(b.story.buyers||[]).includes(x)?'checked':''}> ${esc(x)}</label>`).join('')}</div></div>
+          <div class="field"><label>Theme / feel</label><input id="b_theme" value="${esc(b.story.theme)}" placeholder="e.g. coastal, calm, family-first"></div>
+          <div class="field"><label>Key selling points</label><textarea id="b_points" rows="3" placeholder="One per line">${esc(b.story.sellingPoints)}</textarea></div>
+          <div class="field"><label>Nearby amenities & commute</label><textarea id="b_amen" rows="2" placeholder="Schools, shops, beach, train, 40 min to Dublin…">${esc(b.story.amenities)}</textarea></div>
+          <div class="two-col">
+            <div class="field"><label>Price range</label><input id="b_price" value="${esc(b.story.priceRange)}" placeholder="e.g. from €345k"></div>
+            <div class="field"><label>Expected BER</label><input id="b_ber" value="${esc(b.story.ber)}" placeholder="e.g. A2"></div>
+          </div>
+          <div class="field"><label>Key specification</label><textarea id="b_spec" rows="2" placeholder="Heat pump, solar PV, kitchen supplier, windows…">${esc(b.story.spec)}</textarea></div>
+
+          <div class="section-label">Branding</div>
+          <div class="field"><select id="b_brand"><option value="">— not discussed yet —</option>${BRIEF_BRAND_STATUS.map(s=>`<option ${s===b.brand.status?'selected':''}>${s}</option>`).join('')}</select></div>
+          <div class="field"><label>Colours, fonts, logo notes</label><input id="b_colours" value="${esc(b.brand.colours)}"></div>
+          <div class="field"><label>Developments, brochures or sites they like</label><input id="b_refs" value="${esc(b.brand.references)}"></div>
+
+          <div class="section-label">What they need from us</div>
+          ${groups.map(g=>`<div class="brief-group-name">${esc(g)}</div><div class="brief-deliv">${
+            BRIEF_DELIVERABLES.filter(d=>d.group===g).map(d=>{ const sel = b.deliverables[d.id];
+              return `<div class="brief-deliv-row ${sel?'on':''}">
+                <label class="brief-chip" style="border:none;padding:0;background:none;"><input type="checkbox" data-deliv="${d.id}" ${sel?'checked':''}> ${esc(d.label)}</label>
+                <select data-owner="${d.id}" ${sel?'':'disabled'} aria-label="Owner for ${esc(d.label)}">${OWNERS.map(o=>`<option ${o===(sel?sel.owner:d.owner)?'selected':''}>${o}</option>`).join('')}</select>
+              </div>`; }).join('')
+          }</div>`).join('')}
+          <div class="two-col" style="margin-top:12px;">
+            <div class="field"><label>Everything ready by</label><input id="b_deadline" type="date" value="${esc(b.deadline)}"></div>
+            <div class="field"><label>Files link (WeTransfer / Drive)</label><input id="b_fileslink" value="${esc(b.filesLink)}"></div>
+          </div>
+          <div class="field"><label>Meeting notes</label><textarea id="b_notes" rows="3">${esc(b.notes)}</textarea></div>
+
+          <div class="section-label">Drawings & files (PDF, under 3MB)</div>
+          <div id="b_attList" class="notes-list"></div>
+          <div class="add-note-row"><input type="file" id="b_file" accept="application/pdf"><button class="btn" id="b_upload" type="button">Upload</button></div>
+        </div>
+        <aside class="brief-side">
+          <div class="card" style="padding:14px;">
+            <h3 style="margin:0 0 4px;font-size:13.5px;">Still needed</h3>
+            <div class="sub" style="margin-bottom:8px;">Ask these before the meeting ends.</div>
+            <div id="b_gaps"></div>
+          </div>
+          <div class="card" style="padding:14px;margin-top:12px;">
+            <h3 style="margin:0 0 4px;font-size:13.5px;">Plan</h3>
+            <div id="b_plan" class="sub" style="margin:0;"></div>
+          </div>
+        </aside>
+      </div>
+      <div class="modal-actions">
+        <div style="display:flex;align-items:center;gap:10px;">${!isNew?'<button class="btn btn-danger" id="b_del">Delete brief</button>':''}<span id="b_saved" class="note-meta"></span></div>
+        <div class="modal-actions-right" style="flex-wrap:wrap;">
+          <button class="btn btn-ghost" id="b_cancel">Close</button>
+          <button class="btn" id="b_copy">Copy brief</button>
+          <button class="btn" id="b_save">Save</button>
+          <button class="btn btn-accent" id="b_plan_btn">${b.status==='Plan created'?'Update plan':'Save & create plan'}</button>
+        </div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const $ = sel => overlay.querySelector(sel);
+
+  function read(){
+    b.accountId = $('#b_account').value;
+    b.client.company = $('#b_company').value.trim(); b.client.contact = $('#b_contact').value.trim();
+    b.client.email = $('#b_email').value.trim(); b.client.phone = $('#b_phone').value.trim(); b.client.joint = $('#b_joint').value.trim();
+    b.dev.name = $('#b_devname').value.trim(); b.dev.location = $('#b_location').value.trim(); b.dev.homes = $('#b_homes').value;
+    b.dev.stage = $('#b_stage').value; b.dev.houseTypes = $('#b_types').value.trim(); b.dev.launch = $('#b_launch').value; b.dev.website = $('#b_website').value.trim();
+    b.story.buyers = [...overlay.querySelectorAll('[data-buyer]:checked')].map(x=>x.dataset.buyer);
+    b.story.theme = $('#b_theme').value.trim(); b.story.sellingPoints = $('#b_points').value.trim(); b.story.amenities = $('#b_amen').value.trim();
+    b.story.priceRange = $('#b_price').value.trim(); b.story.ber = $('#b_ber').value.trim(); b.story.spec = $('#b_spec').value.trim();
+    b.brand.status = $('#b_brand').value; b.brand.colours = $('#b_colours').value.trim(); b.brand.references = $('#b_refs').value.trim();
+    const dl = {};
+    overlay.querySelectorAll('[data-deliv]').forEach(cb=>{ if(cb.checked) dl[cb.dataset.deliv] = { owner: overlay.querySelector(`[data-owner="${cb.dataset.deliv}"]`).value }; });
+    b.deliverables = dl;
+    b.deadline = $('#b_deadline').value; b.filesLink = $('#b_fileslink').value.trim(); b.notes = $('#b_notes').value;
+  }
+  function refreshSide(){
+    read();
+    const gaps = briefGaps(b);
+    $('#b_gaps').innerHTML = gaps.length ? `<ul class="brief-gaps">${gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul>` : `<div style="color:var(--good);font-weight:600;font-size:13px;">All covered.</div>`;
+    const ids = Object.keys(b.deliverables);
+    const nTasks = 1 + ids.reduce((n,id)=> n + (b.generated[id] ? 0 : BRIEF_DELIV[id].steps.length), 0) - (b.generated._kickoff?1:0);
+    const by = o => ids.filter(id=>b.deliverables[id].owner===o).map(id=>BRIEF_DELIV[id].label);
+    $('#b_plan').innerHTML = ids.length
+      ? `${OWNERS.map(o=>{ const l = by(o); return l.length?`<div style="margin-bottom:6px;"><b style="color:var(--text);">${o}:</b> ${l.map(esc).join(', ')}</div>`:''; }).join('')}
+         <div style="margin-top:8px;">${b.status==='Plan created' ? (nTasks>0?`Updating adds ${nTasks} new task${nTasks===1?'':'s'}.`:'Plan is up to date.') : `Creates ${nTasks} task${nTasks===1?'':'s'}, a delivery project and ${buildBriefPrompts(b).length} AI prompts.`}</div>
+         ${briefDeadline(b)?'':'<div style="color:var(--warn);margin-top:6px;">Set a deadline or launch date so tasks get due dates.</div>'}`
+      : 'Tick what they need to see the plan.';
+  }
+  // Live-meeting safety: autosave every 20s while there are unsaved changes,
+  // and never close on a stray click outside the form.
+  let dirty = false;
+  const autosave = setInterval(async ()=>{
+    if(!dirty || !document.body.contains(overlay)) return;
+    read(); if(!b.client.company) return;
+    dirty = false; await commitBrief(b); $('#b_saved').textContent = 'Autosaved '+new Date().toLocaleTimeString('en-IE',{hour:'2-digit',minute:'2-digit'});
+  }, 20000);
+  const close = ()=>{ clearInterval(autosave); overlay.remove(); renderShell(); };
+  overlay.addEventListener('input', ()=>{ dirty = true; refreshSide(); });
+  overlay.addEventListener('change', e=>{
+    if(e.target.dataset && e.target.dataset.deliv){
+      const sel = overlay.querySelector(`[data-owner="${e.target.dataset.deliv}"]`);
+      sel.disabled = !e.target.checked; e.target.closest('.brief-deliv-row').classList.toggle('on', e.target.checked);
+    }
+    if(e.target.id==='b_account' && e.target.value){
+      const a = state.accounts.find(x=>x.id===e.target.value);
+      if(a){ if(!$('#b_company').value) $('#b_company').value = a.name; if(!$('#b_contact').value) $('#b_contact').value = a.primaryContact||''; if(!$('#b_email').value) $('#b_email').value = a.email||''; if(!$('#b_phone').value) $('#b_phone').value = a.phone||''; }
+    }
+    dirty = true; refreshSide();
+  });
+  refreshSide();
+
+  // Files: uploading saves the brief so the file stays linked to it.
+  const persist = async ()=>{ read(); if(!b.client.company){ showToast('Add the client company, then upload'); } else { dirty = false; await commitBrief(b); } };
+  wireAttachments(overlay, b, persist, 'b_attList', 'b_file', 'b_upload');
+
+  $('#b_cancel').onclick = ()=>{
+    if(dirty) confirmDialog('Close without saving?', 'Your latest changes to this brief haven\u2019t been saved.', 'Discard changes', close);
+    else close();
+  };
+  $('#b_copy').onclick = async ()=>{ read(); showToast(await copyText(briefSummaryText(b)) ? 'Brief copied — paste it into an email' : 'Copy didn’t work in this browser'); };
+  $('#b_save').onclick = async ()=>{
+    read(); if(!b.client.company){ showToast('Add the client company first'); return; }
+    dirty = false; await commitBrief(b); $('#b_saved').textContent = 'Saved'; showToast('Brief saved');
+  };
+  $('#b_plan_btn').onclick = async ()=>{
+    read();
+    if(!b.client.company){ showToast('Add the client company first'); return; }
+    if(!Object.keys(b.deliverables).length){ showToast('Tick at least one deliverable'); return; }
+    if(!briefDeadline(b)){ showToast('Set "Everything ready by" or the sales launch date first'); return; }
+    const btn = $('#b_plan_btn'); btn.disabled = true; btn.textContent = 'Creating…';
+    const res = await createBriefPlan(b);
+    clearInterval(autosave); overlay.remove(); renderShell();
+    showToast(res.added ? `Plan created: ${res.added} task${res.added===1?'':'s'} added` : 'Plan is already up to date');
+    openPromptViewer(briefById(b.id));
+  };
+  const del = $('#b_del');
+  if(del) del.onclick = ()=> confirmDialog('Delete this brief?', 'Its tasks and delivery project stay in place. Attached files are removed.', 'Delete brief', async ()=>{
+    for(const a of (b.attachments||[])) await deleteFileData(a.id);
+    state.briefs = (state.briefs||[]).filter(x=>x.id!==b.id); await saveBriefs(); close();
+  });
+}
+
+// Saves the brief and makes sure the client has an Account.
+async function commitBrief(b){
+  state.briefs = await kvGet('crm:briefs', state.briefs||[]);
+  state.accounts = await kvGet('crm:accounts', state.accounts);
+  if(!b.accountId && b.client.company){
+    const match = state.accounts.find(a=> a.name.trim().toLowerCase()===b.client.company.trim().toLowerCase());
+    if(match) b.accountId = match.id;
+    else {
+      const a = { id: uid(), name: b.client.company, type:'B2B', primaryContact: b.client.contact, email: b.client.email, phone: b.client.phone, notes:'Created from a development brief.', createdAt: Date.now() };
+      state.accounts.push(a); b.accountId = a.id; await saveAccounts();
+    }
+  }
+  b.updatedAt = Date.now(); b.updatedBy = session.name;
+  const i = state.briefs.findIndex(x=>x.id===b.id);
+  if(i>=0) state.briefs[i] = b; else state.briefs.push(b);
+  await saveBriefs();
+}
+
+async function createBriefPlan(b){
+  await commitBrief(b);
+  state.tasks = await kvGet('crm:tasks', state.tasks);
+  state.delivery = await kvGet('crm:delivery', state.delivery);
+  const deadline = briefDeadline(b);
+  const today = todayStr(); const minDue = addDays(today, 1);
+  // Keep due dates on working days, and out of the Christmas break (24 Dec to 1 Jan).
+  const isOff = ds => { const d = new Date(ds+'T00:00:00'); const md = ds.slice(5);
+    return d.getDay()===0 || d.getDay()===6 || md>='12-24' || md<='01-01' || md==='03-17'; };
+  const due = off => {
+    let d = addDays(deadline, off);
+    while(isOff(d) && d > minDue) d = addDays(d, -1);
+    if(d < minDue) d = minDue;
+    while(isOff(d)) d = addDays(d, 1);
+    return d;
+  };
+  const prefix = b.dev.name || b.client.company;
+  const status = state.taskStatuses[0] || 'To do';
+  let added = 0;
+  const mk = (title, owner, dueDate, priority, promptKey)=>{
+    const t = { id: uid(), title, dueDate, assignedTo: owner, linkedLeadId:'', linkedBriefId: b.id, promptKey: promptKey||'', status, priority, createdAt: Date.now() };
+    state.tasks.push(t); added++; return t.id;
+  };
+  b.generated = b.generated || {};
+  if(!b.generated._kickoff){
+    b.generated._kickoff = [ mk(`${prefix} · Send client the missing info list`, session.name, addDays(today, 2) , 'High', 'strategy') ];
+  }
+  const promptFor = { brochure:'brochure', website:'website', social:'social', email:'email', signage:'signage', video:'video', drone:'drone', branding:'branding', strategy:'strategy', cgi_ext:'cgi', cgi_int:'cgi', aerial:'cgi', floorplans:'floorplans', showhouse:'faq', tour:'faq', siteplan:'' };
+  Object.keys(b.deliverables).forEach(id=>{
+    if(b.generated[id]) return;
+    const d = BRIEF_DELIV[id]; const owner = b.deliverables[id].owner;
+    b.generated[id] = d.steps.map(([step, off], i)=> mk(`${prefix} · ${step}`, owner, due(off), i===d.steps.length-1 ? 'High' : 'Medium', promptFor[id]));
+  });
+  if(!b.deliveryId || !state.delivery.find(x=>x.id===b.deliveryId)){
+    const dp = { id: uid(), title: `${prefix} — launch package`, linkedLeadId:'', accountId: b.accountId, assignedTo: session.name, dueDate: deadline,
+      status: state.deliveryStages[0] || 'Brief Received', notes: `From brief. Deliverables: ${Object.keys(b.deliverables).map(k=>BRIEF_DELIV[k].label).join(', ')}.`, createdAt: Date.now() };
+    state.delivery.push(dp); b.deliveryId = dp.id;
+  } else {
+    const dp = state.delivery.find(x=>x.id===b.deliveryId);
+    dp.notes = `From brief. Deliverables: ${Object.keys(b.deliverables).map(k=>BRIEF_DELIV[k].label).join(', ')}.`;
+    if(!dp.dueDate) dp.dueDate = deadline;
+  }
+  b.status = 'Plan created';
+  await saveTasks(); await saveDelivery(); await commitBrief(b);
+  return { added };
+}
+
+function openPromptViewer(b, focusKey){
+  if(!b) return;
+  const prompts = buildBriefPrompts(b);
+  let cur = Math.max(0, prompts.findIndex(p=>p.id===focusKey));
+  const tasks = briefTasks(b).sort((x,y)=> (x.dueDate||'') < (y.dueDate||'') ? -1 : 1);
+  const overlay = document.createElement('div');
+  overlay.className = 'overlay';
+  overlay.innerHTML = `
+    <div class="modal brief-modal">
+      <h3>${esc(briefTitle(b))} · plan &amp; AI prompts</h3>
+      <div class="brief-layout">
+        <div>
+          <div class="section-label" style="border-top:none;padding-top:0;margin-top:0;">AI prompts</div>
+          <div class="brief-chips" id="pv_tabs">${prompts.map((p,i)=>`<button type="button" class="tag-chip ${i===cur?'on':''}" data-i="${i}">${esc(p.title)}</button>`).join('')}</div>
+          <textarea id="pv_text" rows="16" readonly style="font-family:var(--mono);font-size:12px;line-height:1.5;margin-top:8px;"></textarea>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
+            <button class="btn btn-accent" id="pv_copy">Copy prompt</button>
+            <a class="btn btn-call" id="pv_claude" target="_blank" rel="noopener" style="text-decoration:none;">Open in Claude</a>
+            <a class="btn btn-call" id="pv_gpt" target="_blank" rel="noopener" style="text-decoration:none;">Open in ChatGPT</a>
+          </div>
+          <div class="page-sub" style="font-size:12px;">Attach the drawings or old brochure in Claude/ChatGPT too for better results. Check everything before it goes to the client.</div>
+        </div>
+        <aside class="brief-side">
+          <div class="card" style="padding:14px;">
+            <h3 style="margin:0 0 8px;font-size:13.5px;">Tasks (${tasks.length})</h3>
+            ${tasks.length ? tasks.map(t=>`<div class="brief-task"><span class="${t.status==='Done'?'':'lead-title'}" style="${t.status==='Done'?'text-decoration:line-through;color:var(--muted);':''}font-size:12.5px;">${esc(t.title.replace(/^.*? · /,''))}</span><div class="note-meta">${esc(t.assignedTo)} · ${fmtDate(t.dueDate)} · ${esc(t.status)}</div></div>`).join('') : '<div class="sub">No tasks yet. Create the plan from the brief.</div>'}
+          </div>
+        </aside>
+      </div>
+      <div class="modal-actions">
+        <div><button class="btn" id="pv_edit">Edit brief</button></div>
+        <div class="modal-actions-right"><button class="btn btn-ghost" id="pv_close">Close</button></div>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  const $ = s=>overlay.querySelector(s);
+  function show(){
+    const p = prompts[cur]; $('#pv_text').value = p ? p.text : '';
+    overlay.querySelectorAll('#pv_tabs .tag-chip').forEach(c=> c.classList.toggle('on', +c.dataset.i===cur));
+    const q = encodeURIComponent(p ? p.text : '');
+    $('#pv_claude').href = 'https://claude.ai/new?q='+q;
+    $('#pv_gpt').href = 'https://chatgpt.com/?q='+q;
+  }
+  overlay.querySelectorAll('#pv_tabs .tag-chip').forEach(c=> c.onclick = ()=>{ cur = +c.dataset.i; show(); });
+  $('#pv_copy').onclick = async ()=> showToast(await copyText($('#pv_text').value) ? 'Prompt copied' : 'Copy didn’t work — select the text and copy it');
+  $('#pv_close').onclick = ()=>{ overlay.remove(); renderShell(); };
+  overlay.onclick = e=>{ if(e.target===overlay){ overlay.remove(); renderShell(); } };
+  $('#pv_edit').onclick = ()=>{ overlay.remove(); openBriefModal(briefById(b.id)); };
+  show();
 }
 
 /* ---------------- STATUS MANAGER ---------------- */
