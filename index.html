@@ -394,7 +394,7 @@ async function loadState(){
   state.callLog = await kvGet('crm:callLog', []);
   state.calls = await kvGet('crm:calls', []);
   state.b2cLeads = await kvGet('crm:b2cLeads', []);
-  state.briefs = await kvGet('crm:briefs', []);
+  state.briefs = (await kvGet('crm:briefs', [])).map(normalizeBrief);
   state.b2cStages = await kvGet('crm:b2cStages', DEFAULT_B2C_STAGES.slice());
   state.stages = await kvGet('crm:stages', DEFAULT_STAGES.slice());
   state.taskStatuses = await kvGet('crm:taskStatuses', DEFAULT_TASK_STATUSES.slice());
@@ -2979,40 +2979,33 @@ const BRIEF_BUILD_STAGES = ['Pre-planning','Planning granted','Under constructio
 const BRIEF_BRAND_STATUS = ['Has branding already','Needs a logo / branding','Use the developer’s branding'];
 // Default owner per deliverable is only a starting point: change it per brief in the form.
 const BRIEF_DELIVERABLES = [
-  {id:'strategy', group:'Strategy', label:'Marketing strategy & messaging', owner:'Sean',
-    steps:[['Positioning & key messages',-42]]},
-  {id:'branding', group:'Strategy', label:'Logo & development branding', owner:'Sean',
-    steps:[['Logo concepts (3 options)',-49],['Final logo & brand sheet',-40]]},
-  {id:'cgi_ext', group:'Visuals', label:'Exterior CGIs / streetscapes', owner:'Dylan',
-    steps:[['Model build & external finishes',-35],['Render exterior views',-24],['Client review & CGI revisions',-17]]},
-  {id:'cgi_int', group:'Visuals', label:'Interior CGIs', owner:'Dylan',
-    steps:[['Interior styling & renders',-24],['Client review & interior revisions',-17]]},
-  {id:'aerial', group:'Visuals', label:'Aerial site CGI', owner:'Dylan',
-    steps:[['Aerial site CGI',-21]]},
-  {id:'floorplans', group:'Visuals', label:'Marketing floorplans', owner:'Dylan',
-    steps:[['Draw marketing floorplans',-28],['Client check of floorplans',-21]]},
-  {id:'siteplan', group:'Visuals', label:'Coloured site plan', owner:'Dylan',
-    steps:[['Coloured site plan',-21]]},
-  {id:'brochure', group:'Print & web', label:'Brochure', owner:'Sean',
-    steps:[['Brochure copy draft',-28],['Brochure layout & design',-14],['Client proof & print-ready files',-5]]},
-  {id:'website', group:'Print & web', label:'Website (new or redo)', owner:'Sean',
-    steps:[['Sitemap & content gathered',-35],['Website design & build',-14],['Client review & go live',-2]]},
-  {id:'social', group:'Print & web', label:'Social media launch pack', owner:'Sean',
-    steps:[['Social launch pack: posts & captions',-7]]},
-  {id:'email', group:'Print & web', label:'Email campaign', owner:'Sean',
-    steps:[['Launch email sequence',-5]]},
-  {id:'signage', group:'Print & web', label:'Site signage & hoarding', owner:'Sean',
-    steps:[['Site board & hoarding artwork',-30]]},
-  {id:'video', group:'Motion & immersive', label:'CGI flythrough video', owner:'Dylan',
-    steps:[['Video script & storyboard',-30],['Animation & render',-14],['Edit, music & deliver',-5]]},
-  {id:'drone', group:'Motion & immersive', label:'Drone video', owner:'Dylan',
-    steps:[['Drone shoot',-21],['Drone edit',-10]]},
-  {id:'showhouse', group:'Motion & immersive', label:'Digital Showhouse / VR', owner:'Dylan',
-    steps:[['Digital Showhouse setup',-10]]},
-  {id:'tour', group:'Motion & immersive', label:'Virtual tour', owner:'Dylan',
-    steps:[['Virtual tour',-12]]}
+  {id:'marketing',  group:'Marketing', label:'Logo, visual identity & marketing copy', owner:'Sean',  task:'Marketing pack in ChatGPT: logo, identity & copy', due:-35},
+  {id:'brochure',   group:'Marketing', label:'Premium brochure',                       owner:'Sean',  task:'Premium brochure in Claude', due:-10},
+  {id:'website',    group:'Marketing', label:'Website (new or redo)',                  owner:'Sean',  task:'Website', due:-5},
+  {id:'social',     group:'Marketing', label:'Social media launch pack',               owner:'Sean',  task:'Social media launch pack', due:-7},
+  {id:'signage',    group:'Marketing', label:'Site signage & hoarding',                owner:'Sean',  task:'Site signage & hoarding artwork', due:-21},
+  {id:'cgi',        group:'Visuals',   label:'CGIs',                                   owner:'Dylan', task:'CGIs: start with 1 streetscape', due:-28},
+  {id:'floorplans', group:'Visuals',   label:'Marketing floorplans',                   owner:'Dylan', task:'Marketing floorplans', due:-21},
+  {id:'siteplan',   group:'Visuals',   label:'Coloured site plan',                     owner:'Dylan', task:'Coloured site plan', due:-21},
+  {id:'video',      group:'Visuals',   label:'CGI flythrough video',                   owner:'Dylan', task:'CGI flythrough video', due:-7},
+  {id:'drone',      group:'Visuals',   label:'Drone video',                            owner:'Dylan', task:'Drone video', due:-14},
+  {id:'showhouse',  group:'Visuals',   label:'Digital Showhouse / VR',                 owner:'Dylan', task:'Digital Showhouse / VR', due:-5}
 ];
 const BRIEF_DELIV = {}; BRIEF_DELIVERABLES.forEach(d=> BRIEF_DELIV[d.id]=d);
+// Briefs saved before the simpler list used finer-grained ids: fold them into the new ones
+// so old briefs still open correctly and re-running a plan doesn't duplicate tasks.
+const BRIEF_OLD_IDS = {strategy:'marketing', branding:'marketing', cgi_ext:'cgi', cgi_int:'cgi', aerial:'cgi', email:'social', tour:'showhouse'};
+function normalizeBrief(b){
+  if(!b) return b;
+  const fold = (obj, merge)=>{ const out = {};
+    Object.keys(obj||{}).forEach(k=>{ const nk = BRIEF_OLD_IDS[k] || k;
+      if(k!=='_kickoff' && !BRIEF_DELIV[nk]) return;
+      if(!(nk in out)) out[nk] = obj[k]; else if(merge) out[nk] = [].concat(out[nk], obj[k]); });
+    return out; };
+  b.deliverables = fold(b.deliverables, false);
+  b.generated = fold(b.generated, true);
+  return b;
+}
 const BRIEF_STYLE_RULES = 'House style: Irish English. No em dashes. Avoid clichés such as "nestled", "stunning", "boasts", "haven", "perfect for families", "luxurious living". Never invent facts, prices, sizes, dates or distances: where something is not given above, write it as a [square-bracket placeholder] so we can fill it in. CGI images must carry "CGI for illustrative purposes only". The BER must appear wherever homes are advertised.';
 
 let briefSearch = '';
@@ -3033,22 +3026,20 @@ function briefTasks(b){ return state.tasks.filter(t=>t.linkedBriefId===b.id); }
 function briefGaps(b){
   const d = b.deliverables||{}; const has = id=>!!d[id];
   const gaps = [];
-  const anyCopy = has('brochure')||has('website')||has('social')||has('email')||has('signage');
-  const anyCGI = has('cgi_ext')||has('cgi_int')||has('aerial')||has('video');
+  const anyCopy = has('marketing')||has('brochure')||has('website')||has('social')||has('signage');
+  const anyVisual = has('cgi')||has('video')||has('floorplans')||has('siteplan');
   if(!b.client.company) gaps.push('Client company');
   if(!b.client.contact) gaps.push('Client contact name');
-  if(!b.dev.name) gaps.push('Development name (or tick branding to get name ideas)');
+  if(!b.dev.name) gaps.push('Development name (or leave blank for name ideas)');
   if(!b.dev.location) gaps.push('Location');
   if(!b.dev.homes) gaps.push('Number of homes');
   if(!b.dev.houseTypes) gaps.push('House types & sizes');
   if(!briefDeadline(b)) gaps.push('Deadline or sales launch date');
   if(!Object.keys(d).length) gaps.push('Which deliverables they want');
-  if(anyCopy || has('strategy')){
+  if(anyCopy){
     if(!(b.story.buyers||[]).length) gaps.push('Target buyers');
     if(!b.story.sellingPoints) gaps.push('Key selling points');
     if(!b.story.amenities) gaps.push('Nearby amenities & commute times');
-  }
-  if(anyCopy){
     if(!b.story.ber) gaps.push('Expected BER');
     if(!b.story.spec) gaps.push('Key specification (heating, solar, kitchens, windows)');
     if(!b.story.priceRange) gaps.push('Price range (and whether to show it)');
@@ -3056,8 +3047,8 @@ function briefGaps(b){
   }
   if(has('website') && !b.dev.website) gaps.push('Current website address (for the redo)');
   if(b.brand.status==='Has branding already' && !b.brand.colours) gaps.push('Brand colours & fonts / logo files');
-  if((anyCGI || has('floorplans') || has('siteplan')) && !(b.attachments||[]).length && !b.filesLink) gaps.push('Drawings: floor plans, elevations, site layout');
-  if(anyCGI) gaps.push('External finishes schedule (brick, render, roof, windows)');
+  if(anyVisual && !(b.attachments||[]).length && !b.filesLink) gaps.push('Drawings: floor plans, elevations, site layout');
+  if(has('cgi')) gaps.push('External finishes (brick, render, roof, windows)');
   return gaps;
 }
 
@@ -3087,90 +3078,39 @@ function briefContext(b){
 }
 function fmtLongDate(s){ if(!s) return ''; const d = new Date(s+'T00:00:00'); return d.toLocaleDateString('en-IE',{day:'numeric',month:'long',year:'numeric'}); }
 
+// Two-step AI flow: ChatGPT builds the marketing pack (name, logo, identity, copy),
+// then Claude takes that pack and designs the premium brochure (and website if needed).
 function buildBriefPrompts(b){
   const d = b.deliverables||{}; const has = id=>!!d[id];
-  const ctx = briefContext(b);
-  const gaps = briefGaps(b).filter(g=>!/^Which deliverables|^Client/.test(g));
-  const head = `I run Saulaigh Visualisation Studios, an Irish architectural visualisation and property marketing studio. We are marketing a new-homes development for a developer client.\n\nDEVELOPMENT BRIEF\n${ctx}` +
-    (gaps.length ? `\n\nNot confirmed yet: ${gaps.join('; ')}.` : '');
-  const tail = `\n\n${BRIEF_STYLE_RULES}`;
+  const gaps = briefGaps(b).filter(g=>!/^Which deliverables|^Client|^Drawings|^External finishes|^Development name/.test(g));
+  const brief = `DEVELOPMENT BRIEF\n${briefContext(b)}` + (gaps.length ? `\n\nNot confirmed yet: ${gaps.join('; ')}.` : '');
+  const intro = 'I run Saulaigh Visualisation Studios, an Irish architectural visualisation and property marketing studio.';
   const P = [];
-  const push = (id, title, ask, opts={})=> P.push({ id, title, text: `${head}\n\n${ask}${opts.noStyle?'':tail}` });
-  const name = b.dev.name || 'the development';
 
-  push('strategy','Marketing strategy',
-`TASK
-Act as a senior new-homes marketing strategist in Ireland. Produce:
-1. A one-sentence positioning statement for ${name}.
-2. Three key messages, each with one supporting proof point taken from the brief.
-3. Two short buyer personas based on the target buyers.
-4. A channel plan (website, Daft/MyHome, social, email, site signage, launch event) with what each channel should do.
-5. A week-by-week launch timeline from now until the sales launch${briefDeadline(b)?` (${fmtLongDate(briefDeadline(b))})`:''}.
-6. A list of questions we still need the developer to answer.`);
+  const sections = []; let n = 1; const sec = t=> sections.push(`${n++}. ${t}`);
+  if(!b.dev.name) sec('DEVELOPMENT NAME: 10 name ideas that suit the location and feel, one line each on why. Pick your top choice and use it for the rest of this pack.');
+  sec('POSITIONING: a one-sentence positioning statement, three key messages each backed by a fact from the brief, and a short description of the target buyer.');
+  sec(b.brand.status==='Has branding already'
+    ? 'LOGO: they already have branding (see brief), so show how to apply it to this development rather than designing a new logo.'
+    : 'LOGO: 3 distinct logo concepts. For each, explain the idea and lettering style, then generate it as an image (flat vector, plain white background, no mock-up). Say which one you recommend.');
+  sec('VISUAL IDENTITY: a 5-colour palette with hex codes and where each is used, a heading font and a body font (Google Fonts), the mood for photography and CGIs, and 3 graphic details (patterns, icons, line work) that make it feel premium.');
+  sec(`BROCHURE COPY, page by page: cover headline and the line beneath; welcome (about 120 words); location & lifestyle; one page per house type (intro of about 60 words and a room list with [m²] placeholders); specification grouped by exterior, interior, kitchen, heating & energy, with the BER; about the developer${b.client.joint?'s':''}; back cover with agent contact [placeholders] and a disclaimer.`);
+  if(has('website')) sec('WEBSITE COPY: a sitemap of 5-7 pages, home page hero headline, subline, 3 highlight blocks and calls to action, short copy for each other page, and an SEO title and meta description per page.');
+  if(has('social')) sec('SOCIAL: 10 launch posts from teaser to launch day to the first viewing weekend, each with format, which visual to use, caption and up to 8 hashtags.');
+  if(has('signage')) sec('SIGNAGE: copy for the main site board and 4 hoarding panels. Headlines no more than 7 words.');
+  if(has('video')) sec('VIDEO: a 60-90 second flythrough script as a shot list (camera move, what is on screen, on-screen text, voice-over), plus a 15-second Reels cut.');
+  P.push({ id:'pack', tool:'chatgpt', title:'1 · Marketing pack (ChatGPT)',
+    hint:'Paste into ChatGPT and attach the drawings or old brochure if you have them. Copy its whole answer for step 2.',
+    text:`${intro} We are launching a new-homes development for a developer client and I need the full marketing pack.\n\n${brief}\n\nProduce the following, in this order, each section clearly headed so the whole pack can be handed to a designer:\n${sections.join('\n')}\n\n${BRIEF_STYLE_RULES}` });
 
-  if(has('branding')) push('branding','Logo & branding',
-`TASK
-Act as a property brand designer.
-${b.dev.name ? '' : '1. Suggest 10 development names that suit the location and theme, with a one-line reason each, avoiding names already common on Irish estates.\n'}${b.dev.name?'1':'2'}. Propose 3 distinct logo concepts for ${name}. For each: the idea, typography (with free font suggestions), a colour palette with hex codes, and how it works on a site hoarding and on Instagram.
-${b.dev.name?'2':'3'}. For each concept, write a ready-to-use image-generation prompt for a flat vector logo on a plain white background, no mock-ups, no extra text beyond the development name.`, {noStyle:true});
+  let step = 2;
+  if(has('brochure')) P.push({ id:'brochure', tool:'claude', title:`${step++} · Premium brochure (Claude)`,
+    hint:'Paste ChatGPT’s pack into the box below where it says [PASTE…], then Open in Claude. Attach the logo, CGIs and floorplans there.',
+    text:`${intro} Design a premium sales brochure for a new-homes development, ready to export as a print PDF.\n\n${brief}\n\nBRAND & COPY\nUse the marketing pack below as the source: its logo, colours, fonts and copy. Only change the copy where it breaks the rules at the end.\n\n[PASTE THE CHATGPT MARKETING PACK HERE]\n\nI'll attach the logo, CGIs and floorplans. Where an image isn't attached yet, leave a clearly marked frame with its name (e.g. "CGI: streetscape").\n\nDESIGN\n- A4 portrait, about 12-16 pages, 3mm bleed, generous margins.\n- Feel: a high-end Irish new-homes brochure. Calm and confident, plenty of white space, full-bleed CGIs, restrained typography, nothing that looks like a template.\n- Pages: cover, welcome, location & lifestyle (with a simple location map frame), the homes at a glance, one spread per house type (CGI, floorplan, room sizes), specification, about the developer${b.client.joint?'s':''}, back cover with agent contacts.\n- Every CGI captioned "CGI for illustrative purposes only". BER shown on the house type and specification pages. Floorplans marked "Not to scale. Dimensions are approximate."\n\nShow me the cover and one house-type spread first so I can approve the look, then build the rest.\n\n${BRIEF_STYLE_RULES}` });
 
-  if(has('brochure')) push('brochure','Brochure copy',
-`TASK
-Write the copy for a ${b.dev.homes ? b.dev.homes+'-home ' : ''}development brochure, page by page:
-- Cover: headline and one line beneath it.
-- Welcome page (about 120 words).
-- Location & lifestyle page, using the amenities given.
-- One page per house type: a short intro (about 60 words) and a room list placeholder for the floorplan.
-- Specification page, grouped (exterior, interior, kitchen, heating & energy, sustainability), plus the BER.
-- About the developer${b.client.joint ? 's' : ''}.
-- Back cover: selling agent contact block with [placeholders] and a legal disclaimer.
-Also give 3 alternative cover headlines.`);
-
-  if(has('website')) push('website','Website content',
-`TASK
-We are ${b.dev.website ? `redoing the current website (${b.dev.website})` : 'building a new website'} for ${name}. Produce:
-1. A sitemap (keep it to 5-7 pages: home, homes/house types, location, specification, gallery, register interest/contact, and any you recommend).
-2. Full copy for the home page: hero headline, subline, 3 highlight blocks, and calls to action.
-3. Short copy for each other page.
-4. An SEO title (max 60 characters) and meta description (max 155 characters) for each page.
-5. A "Register your interest" form: which fields to ask, and the thank-you message.`);
-
-  if(has('social')) push('social','Social media launch pack',
-`TASK
-Plan a 10-post launch campaign for Instagram, Facebook and LinkedIn running from teaser to launch day to the first viewing weekend. For each post give: the week, the format (single image, carousel, reel), which visual to use (CGI, floorplan, location shot, drone), the caption, and up to 8 hashtags. Include one carousel that walks through a house type and one post aimed at the agent's audience.`);
-
-  if(has('email')) push('email','Email campaign',
-`TASK
-Write a 3-email sequence for people who registered interest: 1) launch announcement, 2) house types and prices, 3) viewing day invitation. For each: subject line, preview text, body (under 150 words) and one call to action.`);
-
-  if(has('signage')) push('signage','Site signage & hoarding',
-`TASK
-Write the copy for a main site board and a run of 4 hoarding panels: headline, one supporting line each, the call to action and the contact block with [placeholders]. Keep every line readable from a passing car (max 7 words for headlines).`);
-
-  if(has('video')) push('video','Flythrough video script',
-`TASK
-Write a 60-90 second CGI flythrough script for ${name}. Give a shot list in a table: shot number, camera move (drone approach, street-level glide, interior walkthrough), what is on screen, on-screen text, and voice-over line. Suggest the music mood and pacing. Then cut it down to a 15-second vertical version for Instagram Reels.`);
-
-  if(has('drone')) push('drone','Drone shot list',
-`TASK
-Write a drone shot list for filming the site and surroundings of ${name}: 8-10 shots with the move, height, what it shows and why it sells the location. Include the best time of day and a note on Irish Aviation Authority drone rules we need to check before flying.`, {noStyle:true});
-
-  if(has('cgi_ext')||has('cgi_int')||has('aerial')) push('cgi','CGI views & mood',
-`TASK
-Help plan the CGI images (${['cgi_ext','cgi_int','aerial'].filter(has).map(k=>BRIEF_DELIV[k].label.toLowerCase()).join(', ')}).
-1. Recommend the camera views that will sell these homes to the target buyers, and why each one matters.
-2. For each view: time of day, season, sky, landscaping maturity, people and cars (how many, what they're doing), and interior styling if relevant.
-3. Suggest a consistent look across all images that matches the theme.
-4. For each view, write a short mood-reference image prompt we can use to show the client the intended atmosphere before rendering.`, {noStyle:true});
-
-  if(has('floorplans')) push('floorplans','Floorplan room descriptions',
-`TASK
-For each house type, write a 40-60 word description to sit beside the marketing floorplan, plus a clean room list (ground floor, first floor) with [m²] placeholders for each room. Note that handed versions are available where relevant.`);
-
-  if(has('showhouse')||has('tour')) push('faq','Buyer FAQ (showhouse / AI assistant)',
-`TASK
-Write 20 questions a buyer would ask about ${name}, with answers drawn only from the brief. Group them (the homes, specification & energy, location, buying process incl. Help to Buy, timelines). Where the brief doesn't give the answer, write the answer as a [placeholder] and add it to a separate list called "Answers we need from the developer".`);
-
+  if(has('website')) P.push({ id:'website', tool:'claude', title:`${step++} · Website (Claude)`,
+    hint:'Paste ChatGPT’s pack into the box below where it says [PASTE…], then Open in Claude.',
+    text:`${intro} Build ${b.dev.website ? `a new version of the website currently at ${b.dev.website}` : 'a website'} for this new-homes development, using the brand and copy from the marketing pack below.\n\n${brief}\n\n[PASTE THE CHATGPT MARKETING PACK HERE]\n\nBuild it in React + Vite + TypeScript for Vercel. Pages from the pack's sitemap: a hero with a full-width CGI, house types with floorplans, location, specification, gallery and a register-interest form. Mobile first, fast and accessible. Mark every image slot clearly so I can drop in the CGIs. Give me the complete project files.\n\n${BRIEF_STYLE_RULES}` });
   return P;
 }
 function briefSummaryText(b){
@@ -3227,7 +3167,7 @@ function renderBriefTable(briefs){
 
 function openBriefModal(existing){
   const isNew = !existing;
-  const b = existing ? JSON.parse(JSON.stringify(existing)) : blankBrief();
+  const b = existing ? normalizeBrief(JSON.parse(JSON.stringify(existing))) : blankBrief();
   b.attachments = b.attachments || [];
   const overlay = document.createElement('div');
   overlay.className = 'overlay';
@@ -3348,7 +3288,7 @@ function openBriefModal(existing){
     const gaps = briefGaps(b);
     $('#b_gaps').innerHTML = gaps.length ? `<ul class="brief-gaps">${gaps.map(g=>`<li>${esc(g)}</li>`).join('')}</ul>` : `<div style="color:var(--good);font-weight:600;font-size:13px;">All covered.</div>`;
     const ids = Object.keys(b.deliverables);
-    const nTasks = 1 + ids.reduce((n,id)=> n + (b.generated[id] ? 0 : BRIEF_DELIV[id].steps.length), 0) - (b.generated._kickoff?1:0);
+    const nTasks = (b.generated._kickoff?0:1) + ids.filter(id=>!b.generated[id]).length;
     const by = o => ids.filter(id=>b.deliverables[id].owner===o).map(id=>BRIEF_DELIV[id].label);
     $('#b_plan').innerHTML = ids.length
       ? `${OWNERS.map(o=>{ const l = by(o); return l.length?`<div style="margin-bottom:6px;"><b style="color:var(--text);">${o}:</b> ${l.map(esc).join(', ')}</div>`:''; }).join('')}
@@ -3412,7 +3352,7 @@ function openBriefModal(existing){
 
 // Saves the brief and makes sure the client has an Account.
 async function commitBrief(b){
-  state.briefs = await kvGet('crm:briefs', state.briefs||[]);
+  state.briefs = (await kvGet('crm:briefs', state.briefs||[])).map(normalizeBrief);
   state.accounts = await kvGet('crm:accounts', state.accounts);
   if(!b.accountId && b.client.company){
     const match = state.accounts.find(a=> a.name.trim().toLowerCase()===b.client.company.trim().toLowerCase());
@@ -3453,13 +3393,13 @@ async function createBriefPlan(b){
   };
   b.generated = b.generated || {};
   if(!b.generated._kickoff){
-    b.generated._kickoff = [ mk(`${prefix} · Send client the missing info list`, session.name, addDays(today, 2) , 'High', 'strategy') ];
+    b.generated._kickoff = [ mk(`${prefix} · Send client the missing info list`, session.name, addDays(today, 2) , 'High', 'pack') ];
   }
-  const promptFor = { brochure:'brochure', website:'website', social:'social', email:'email', signage:'signage', video:'video', drone:'drone', branding:'branding', strategy:'strategy', cgi_ext:'cgi', cgi_int:'cgi', aerial:'cgi', floorplans:'floorplans', showhouse:'faq', tour:'faq', siteplan:'' };
+  const promptFor = { marketing:'pack', social:'pack', signage:'pack', video:'pack', brochure:'brochure', website:'website' };
   Object.keys(b.deliverables).forEach(id=>{
-    if(b.generated[id]) return;
-    const d = BRIEF_DELIV[id]; const owner = b.deliverables[id].owner;
-    b.generated[id] = d.steps.map(([step, off], i)=> mk(`${prefix} · ${step}`, owner, due(off), i===d.steps.length-1 ? 'High' : 'Medium', promptFor[id]));
+    const d = BRIEF_DELIV[id];
+    if(b.generated[id] || !d) return;
+    b.generated[id] = [ mk(`${prefix} · ${d.task}`, b.deliverables[id].owner, due(d.due), 'Medium', promptFor[id]||'') ];
   });
   if(!b.deliveryId || !state.delivery.find(x=>x.id===b.deliveryId)){
     const dp = { id: uid(), title: `${prefix} — launch package`, linkedLeadId:'', accountId: b.accountId, assignedTo: session.name, dueDate: deadline,
@@ -3485,17 +3425,19 @@ function openPromptViewer(b, focusKey){
   overlay.innerHTML = `
     <div class="modal brief-modal">
       <h3>${esc(briefTitle(b))} · plan &amp; AI prompts</h3>
+      <div class="page-sub" style="margin:-10px 0 14px;">Step 1 in ChatGPT for the brand and copy, then step 2 in Claude for the finished brochure.</div>
       <div class="brief-layout">
         <div>
           <div class="section-label" style="border-top:none;padding-top:0;margin-top:0;">AI prompts</div>
           <div class="brief-chips" id="pv_tabs">${prompts.map((p,i)=>`<button type="button" class="tag-chip ${i===cur?'on':''}" data-i="${i}">${esc(p.title)}</button>`).join('')}</div>
-          <textarea id="pv_text" rows="16" readonly style="font-family:var(--mono);font-size:12px;line-height:1.5;margin-top:8px;"></textarea>
+          <div id="pv_hint" class="page-sub" style="font-size:12.5px;color:var(--text);margin:10px 0 0;"></div>
+          <textarea id="pv_text" rows="16" style="font-family:var(--mono);font-size:12px;line-height:1.5;margin-top:8px;"></textarea>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <button class="btn btn-accent" id="pv_copy">Copy prompt</button>
             <a class="btn btn-call" id="pv_claude" target="_blank" rel="noopener" style="text-decoration:none;">Open in Claude</a>
             <a class="btn btn-call" id="pv_gpt" target="_blank" rel="noopener" style="text-decoration:none;">Open in ChatGPT</a>
           </div>
-          <div class="page-sub" style="font-size:12px;">Attach the drawings or old brochure in Claude/ChatGPT too for better results. Check everything before it goes to the client.</div>
+          <div class="page-sub" style="font-size:12px;">You can edit the prompt here before opening it. Check everything before it goes to the client.</div>
         </div>
         <aside class="brief-side">
           <div class="card" style="padding:14px;">
@@ -3511,13 +3453,22 @@ function openPromptViewer(b, focusKey){
     </div>`;
   document.body.appendChild(overlay);
   const $ = s=>overlay.querySelector(s);
-  function show(){
-    const p = prompts[cur]; $('#pv_text').value = p ? p.text : '';
-    overlay.querySelectorAll('#pv_tabs .tag-chip').forEach(c=> c.classList.toggle('on', +c.dataset.i===cur));
-    const q = encodeURIComponent(p ? p.text : '');
+  const edited = {};
+  function links(){
+    const q = encodeURIComponent($('#pv_text').value);
     $('#pv_claude').href = 'https://claude.ai/new?q='+q;
     $('#pv_gpt').href = 'https://chatgpt.com/?q='+q;
   }
+  function show(){
+    const p = prompts[cur];
+    $('#pv_text').value = p ? (edited[p.id] ?? p.text) : '';
+    $('#pv_hint').textContent = p ? p.hint : '';
+    overlay.querySelectorAll('#pv_tabs .tag-chip').forEach(c=> c.classList.toggle('on', +c.dataset.i===cur));
+    $('#pv_claude').style.display = p && p.tool==='claude' ? '' : 'none';
+    $('#pv_gpt').style.display = p && p.tool==='chatgpt' ? '' : 'none';
+    links();
+  }
+  $('#pv_text').addEventListener('input', ()=>{ const p = prompts[cur]; if(p) edited[p.id] = $('#pv_text').value; links(); });
   overlay.querySelectorAll('#pv_tabs .tag-chip').forEach(c=> c.onclick = ()=>{ cur = +c.dataset.i; show(); });
   $('#pv_copy').onclick = async ()=> showToast(await copyText($('#pv_text').value) ? 'Prompt copied' : 'Copy didn’t work — select the text and copy it');
   $('#pv_close').onclick = ()=>{ overlay.remove(); renderShell(); };
